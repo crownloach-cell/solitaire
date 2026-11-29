@@ -1125,7 +1125,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-11-29 #efa7fa';
+const APP_VER='2026-11-29 #cfa1a9';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
@@ -2881,16 +2881,18 @@ const PYUI = (() => {
     if (busy || !st || st.won()) return;
     const cd = e.target.closest ? e.target.closest('.fc-cd.py') : null, p = cd ? +cd.dataset.p : -9;
     try { board().setPointerCapture(e.pointerId); } catch (err) { }
-    dg = { x: e.clientX, y: e.clientY, on: 0, p: p >= 0 && isFree(p) && (cardOf(p) & 15) !== 13 ? p : null, el: cd, target: e.target };
+    // A press on the partner of the selected card is always a tap (finger wobble must not turn it into a drag).
+    const pk = sel != null && p >= 0 && partners(sel).includes(p);
+    dg = { x: e.clientX, y: e.clientY, on: 0, p: !pk && p >= 0 && isFree(p) && (cardOf(p) & 15) !== 13 ? p : null, el: cd, target: e.target, ps: sel, th: e.pointerType === 'mouse' ? 8 : 16 };
   }
   function onMove(e) {
     if (!dg) return;
     if (!dg.on) {
-      if (dg.p == null || Math.hypot(e.clientX - dg.x, e.clientY - dg.y) < 8) return;
+      if (dg.p == null || Math.hypot(e.clientX - dg.x, e.clientY - dg.y) < dg.th) return;
       dg.on = 1; sel = dg.p; hintMv = null; render();
       const src = board().querySelector('.fc-cd.py[data-p="' + dg.p + '"]'), r0 = src.getBoundingClientRect(), ov = document.createElement('div');
       ov.className = 'fc-ov'; ov.style.width = r0.width + 'px'; ov.style.height = r0.height + 'px'; ov.innerHTML = src.outerHTML.replace(/left:[\d.]+px;top:[\d.]+px;/, 'left:0;top:0;');
-      dg.ox = dg.x - r0.left; dg.oy = dg.y - r0.top; dg.l0 = r0.left; dg.t0 = r0.top; ov.style.transformOrigin = dg.ox + 'px ' + dg.oy + 'px'; document.body.appendChild(ov); dg.ov = ov;
+      dg.ox = dg.x - r0.left; dg.oy = dg.y - r0.top; dg.l0 = r0.left; dg.t0 = r0.top; dg.r0 = r0; ov.style.transformOrigin = dg.ox + 'px ' + dg.oy + 'px'; document.body.appendChild(ov); dg.ov = ov;
     }
     dg.ov.style.left = (e.clientX - dg.ox) + 'px'; dg.ov.style.top = (e.clientY - dg.oy) + 'px';
   }
@@ -2905,7 +2907,9 @@ const PYUI = (() => {
     if (d.on) {
       const q = pick(e.clientX, e.clientY);
       if (q != null && tryMove(['R', d.p, q])) { if (d.ov) d.ov.remove(); return; }
-      const ov = d.ov;
+      const ov = d.ov, r0 = d.r0;
+      // Released still on the card it started from: it was a tap that slid a little, not a drag.
+      if (r0 && e.clientX >= r0.left && e.clientX <= r0.right && e.clientY >= r0.top && e.clientY <= r0.bottom) { if (ov) ov.remove(); sel = d.ps; tap(d.target); return; }
       if (ov && fxOn()) { ov.style.transition = 'left .16s ease-out, top .16s ease-out'; ov.style.left = d.l0 + 'px'; ov.style.top = d.t0 + 'px'; setTimeout(() => ov.remove(), 170); } else if (ov) ov.remove();
       sel = null; render(); return;
     }
