@@ -156,6 +156,10 @@ select,button{font:inherit;padding:5px 6px;border-radius:6px;border:0}
 @keyframes pyout{to{transform:scale(.6);opacity:0}}
 @media (prefers-reduced-motion:reduce){.py-out{animation:none;opacity:0}}
 .fc-cd.py.cv .sb,.fc-cd.py.cv .pfr{display:none}
+.py-flip{z-index:5;animation:pyflip .3s ease-out}
+.py-flip::before{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--back);box-shadow:inset 0 0 0 1.5px #efe9da;z-index:2;animation:fo .3s steps(1,end) forwards}
+@keyframes pyflip{0%{transform:translateX(var(--dx,0px)) scaleX(1)}50%{transform:translateX(calc(var(--dx,0px)/2)) scaleX(.04)}100%{transform:none}}
+@media (prefers-reduced-motion:reduce){.py-flip,.py-flip::before{animation:none}.py-flip::before{display:none}}
 /* TriPeaks (#tp): FreeCell card styles; face-down peak cards use the shared card back; the stock and waste are drawn larger */
 #tp{height:100%;display:flex;flex-direction:column}
 #tp-top{display:flex;gap:4px;padding:4px;align-items:center;font-size:12px;flex-wrap:wrap}#tp-info{margin-left:auto;font-size:12px}
@@ -346,6 +350,10 @@ const ClearFx=(()=>{
  addEventListener('resize',size);
  return{start,stop,CLEAR_MS,get active(){return on},get waves(){return w1+w2},get count(){return P.length}}
 })();
+/* the score breakdown of THIS game for the result dialog (same formula as every game's score(): 500 + 500*min(1, par/moves) + 10*par + aid bonuses);
+   a used aid shows +0, so the parts always add up to the score shown */
+function scoreDetail(par,mv,a){a=a||{};const e=Math.round(500*Math.min(1,par/Math.max(1,mv))),x=(used,v,l)=>used?l+'使用 +0':l+'未使用 +'+v;
+ return'<small>基本 500＋効率 '+e+'＋難易度 '+10*par+'（10×基準）<br>'+x(a.hn,150,'ヒント')+'／'+x(a.un,100,'アンドゥ')+'／'+x(a.rs,150,'正着に戻す')+'</small>'}
 /* shows the result dialog after the ~2.5 s effect (at once when the effect is off); the fireworks keep looping behind it; the one button ends the effect and returns to the top screen */
 let clearing=0;
 function clearSequence(html,before,after,shown){if(clearing)return;clearing=1;const fx=ClearFx.start();
@@ -451,7 +459,7 @@ function render(){
   o+=`<div class="${cl}" data-c="${ci}" style="width:${w}px">${cs}</div>`});
  T.innerHTML=o;landFx=null;playFx();FLP.splice(0).forEach(([a,b])=>{const e=T.children[a]&&T.children[a].children[b];if(e)e.classList.add('fp')});$('info').textContent=VF?`検証中　手数 ${S.m}　完成 ${S.d}/8`:`手数 ${S.m} / 基準 ${sol.length}${curP&&spStar(curP,GAME.vkey(cfg))?' 難'+'★'.repeat(spStar(curP,GAME.vkey(cfg))):''}　完成 ${S.d}/8`;
  drawStock();if(dealFx){dealFx=0;dealAnim()}
- if(S.d==8&&!ST.fin){ST.fin=1;if(VF)setTimeout(()=>vfFinish(true),Math.min(2500,500+Math.max(0,fxEnd-performance.now())));else rec()}if(S.d==8&&!VF)setTimeout(()=>(save(),clearSequence(`<h2>CLEAR!</h2>手数 ${S.m}（基準 ${sol.length}）<br>スコア <b>${Math.round(500+500*Math.min(1,sol.length/S.m)+10*sol.length+(ST.hn?0:150)+(ST.un?0:100)+(ST.rs?0:150))}</b><br><small>基本500＋効率(最大500)＋難易度10×基準＋無ヒント150＋無アンドゥ100＋無救済150</small>`+(PL_LAST?plRateHtml():''),()=>S&&S.d==8&&VIEW==='spider',null,plRateBind)),300+Math.max(0,fxEnd-performance.now()))}
+ if(S.d==8&&!ST.fin){ST.fin=1;if(VF)setTimeout(()=>vfFinish(true),Math.min(2500,500+Math.max(0,fxEnd-performance.now())));else rec()}if(S.d==8&&!VF)setTimeout(()=>(save(),clearSequence(`<h2>CLEAR!</h2>手数 ${S.m}（基準 ${sol.length}）<br>スコア <b>${Math.round(500+500*Math.min(1,sol.length/S.m)+10*sol.length+(ST.hn?0:150)+(ST.un?0:100)+(ST.rs?0:150))}</b><br>${scoreDetail(sol.length,S.m,ST)}`+(PL_LAST?plRateHtml():''),()=>S&&S.d==8&&VIEW==='spider',null,plRateBind)),300+Math.max(0,fxEnd-performance.now()))}
 $('tab').onclick=e=>{if(performance.now()-sup<350)return;
  const col=e.target.closest('.col');if(!col)return;const c=+col.dataset.c,cd=e.target.closest('.cd'),C=S.c[c];
  const now=performance.now(),i0=cd?+cd.dataset.i:-1,dbl=!!(lastTap&&i0>=0&&lastTap.c===c&&lastTap.i===i0&&now-lastTap.t<DBL_MS);lastTap={c,i:i0,t:now};
@@ -1117,7 +1125,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-11-27 #952b90';
+const APP_VER='2026-11-29 #efa7fa';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
@@ -1758,7 +1766,7 @@ const FCUI = (() => {
     if (ms) { board().classList.add('fc-win'); setTimeout(() => { const b = board(); if (b) b.classList.remove('fc-win'); }, ms + 300); }
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;                  // the player already moved on
-      clearSequence('クリア！ ★' + F.level(FCPR[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br><small>基本500＋効率(最大500)＋難易度10×基準＋無ヒント150＋無アンドゥ100＋無救済150</small>', () => pi === stay && st && st.won() && VIEW === 'freecell', () => load((pi + 1) % FCPR.length));
+      clearSequence('クリア！ ★' + F.level(FCPR[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br>' + scoreDetail(par, mv, sc), () => pi === stay && st && st.won() && VIEW === 'freecell', () => load((pi + 1) % FCPR.length));
     }, ms);
   }
   function whyNot(s, j) {
@@ -2387,7 +2395,7 @@ const KLUI = (() => {
     if (ms) { board().classList.add('fc-win'); setTimeout(() => { const b = board(); if (b) b.classList.remove('fc-win'); }, ms + 300); }
     setTimeout(() => {
       if (pi !== stay || dr !== sd || !st || !st.won()) return;
-      clearSequence('クリア！ ★' + K.level(P()[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br><small>基本500＋効率(最大500)＋難易度10×基準＋無ヒント150＋無アンドゥ100＋無救済150</small>',
+      clearSequence('クリア！ ★' + K.level(P()[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br>' + scoreDetail(par, mv, sc),
         () => pi === stay && dr === sd && st && st.won() && VIEW === 'klondike', () => load((pi + 1) % P().length));
     }, ms);
   }
@@ -2790,12 +2798,12 @@ const PYUI = (() => {
   // ---- drawing ----
   function layout() {
     const B = board(), Wd = B.clientWidth, pad = EDGE_PAD, gap = 4, sw = Math.floor((Wd - 2 * pad - 6 * gap) / 7), ch = Math.round(sw * 1.42), vs = Math.round(ch * .55);
-    const total = 6 * vs + 2 * ch + 22, top = Math.max(10, Math.round((B.clientHeight - total) / 4));   // the block sits a little above the middle
+    const total = 6 * vs + 2 * ch + 22, top = Math.max(10, Math.round((B.clientHeight - total) * .7));   // the block sits low on the screen, within easy reach of the thumb (2026-11-29)
     const X = (r, c) => pad + (6 - r) * (sw + gap) / 2 + c * (sw + gap), Y = r => top + r * vs, by = Y(6) + ch + 22;
     return { sw, ch, vs, X, Y, by, sx: Wd / 2 - sw - 14, wx: Wd / 2 + 14, fs: Math.max(14, Math.round(sw * .4)) };
   }
   const cardHTML = (c, p, x, y, cls) => '<div class="fc-cd py' + (isRed(c) ? ' r' : '') + (cls ? ' ' + cls : '') + '" data-p="' + p + '" data-c="' + c + '" style="left:' + x + 'px;top:' + y + 'px;width:' + G.sw + 'px;height:' + G.ch + 'px">' + faceHTML(c >> 4, c & 15, G.fs) + '</div>';
-  function render(gone) {
+  function render(gone, drawn) {
     const B = board(); if (!st || !B || !B.clientWidth) return;
     const old = gone && fxOn() ? [...B.querySelectorAll('.fc-cd.py')].filter(e => gone.includes(+e.dataset.c)).map(e => { const r = e.getBoundingClientRect(); return { html: e.outerHTML, r }; }) : [];
     G = layout();
@@ -2819,16 +2827,19 @@ const PYUI = (() => {
       const d = document.createElement('div'); d.innerHTML = g.html; const e = d.firstChild;
       e.classList.add('py-out'); e.style.position = 'fixed'; e.style.left = g.r.left + 'px'; e.style.top = g.r.top + 'px'; document.body.appendChild(e); setTimeout(() => e.remove(), 260);
     }
+    if (drawn && fxOn()) {                                           // a drawn card slides from the stock to the waste, turning face up halfway
+      const e = B.querySelector('.fc-cd.py[data-p="' + W + '"]'); if (e) { e.style.setProperty('--dx', (G.sx - G.wx) + 'px'); e.classList.add('py-flip'); setTimeout(() => e.classList.remove('py-flip'), 320); }
+    }
     $('py-info').textContent = '★' + P.level(PYPR[pi].n) + '　手数 ' + mv + '/' + PYPR[pi].m.length + '　残り ' + st.left() + '/28';
   }
 
   // ---- moves ----
   function tryMove(m) {
     if (!st || st.won() || !P.legal(st, m)) return false;
-    const gone = m[0] === 'R' ? [cardOf(m[1]), m[2] >= 0 ? cardOf(m[2]) : 0] : null;
+    const gone = m[0] === 'R' ? [cardOf(m[1]), m[2] >= 0 ? cardOf(m[2]) : 0] : null, wn = st.waste.length;
     H.push({ s: st.snapshot(), mv }); sel = null; hintMv = null;
     P.apply(st, m); mv++; if (!pl) { pl = 1; const s = stats(); s.p++; L.set('stats', s); }
-    save(); buzz(8); render(gone);
+    save(); buzz(8); render(gone, m[0] === 'D' && st.waste.length > wn);
     if (st.won()) win();
     else if (!P.canDraw(st) && !P.moves(st).length) modal('手詰まりです<br><small>山札は3周を使い切り、取れる組み合わせもありません</small>', [['アンドゥする', undo], ['閉じる']]);
     return true;
@@ -2841,7 +2852,7 @@ const PYUI = (() => {
     const stay = pi;
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;
-      clearSequence('クリア！ ★' + P.level(PYPR[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br><small>基本500＋効率(最大500)＋難易度10×基準＋無ヒント150＋無アンドゥ100＋無救済150</small>',
+      clearSequence('クリア！ ★' + P.level(PYPR[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br>' + scoreDetail(par, mv, sc),
         () => pi === stay && st && st.won() && VIEW === 'pyramid', () => load((pi + 1) % PYPR.length));
     }, fxOn() ? 350 : 0);
   }
@@ -3176,7 +3187,7 @@ const TPUI = (() => {
     const stay = pi;
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;
-      clearSequence('クリア！ ★' + T.level(TPPR[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br><small>基本500＋効率(最大500)＋難易度10×基準＋無ヒント150＋無アンドゥ100＋無救済150</small>',
+      clearSequence('クリア！ ★' + T.level(TPPR[pi].n) + '<br>手数 ' + mv + '（基準 ' + par + '）<br>スコア <b>' + score + '</b><br>' + scoreDetail(par, mv, sc),
         () => pi === stay && st && st.won() && VIEW === 'tripeaks', () => load((pi + 1) % TPPR.length));
     }, fxOn() ? 350 : 0);
   }
