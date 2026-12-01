@@ -460,6 +460,11 @@ select,button{font:inherit;padding:5px 6px;border-radius:6px;border:0}
 #mb .bk-t{width:100%}#mb .bk-t td:last-child,#mb .bk-t th{text-align:right}#mb .bk-note{font-weight:700;margin:2px 0 6px}
 #mb input#bk-file{display:block;width:100%;margin:6px 0;font-size:14px;min-height:44px}
 #mb textarea#bk-txt{width:100%;height:18vh;font-size:11px;border:1.5px solid #c9a24a;border-radius:8px;background:#fffdf5;color:#3a2608}
+/* the quiet backup reminder on the top screen (core/60_backup.js bkNag): a small bar at the top, never a dialog */
+#bkn{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 8px);transform:translateX(-50%);z-index:45;width:min(400px,calc(100% - 20px));box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:6px 6px 6px 12px;border-radius:12px;background:linear-gradient(#11452c,#06281a);color:var(--ivory);border:1px solid rgba(232,200,110,.75);box-shadow:0 4px 12px rgba(0,0,0,.55);font-size:13px;line-height:1.35}
+#bkn span{flex:1;min-width:0}#bkn small{display:block;font-size:11px;opacity:.85}
+#bkn button{flex:none;min-height:44px;padding:0 12px;border-radius:9px;border:1px solid #e8c86e;background:linear-gradient(#249060,#0a4429);color:var(--ivory);font:900 13px/1 'SL Mincho','Noto Serif CJK JP',serif}
+#bkn button.x{min-width:44px;padding:0;background:transparent;border:0;color:#e9dcb9;font:400 20px/1 system-ui,sans-serif}
 #mb p.ver{color:rgba(248,240,218,.55)}#mb.parch p.ver{color:#8a6a40}
 #mb h2{margin:4px 0;font:700 26px/1.1 'SL Result',Georgia,serif;color:#ffe372;text-shadow:0 2px 0 #5a2a00}
 /* toasts (hints, notices) */
@@ -1127,9 +1132,13 @@ const recHistGet=g=>{const h=recLsGet('rec:'+g+':hist');return h&&Array.isArray(
 /* summary fields (the order is the storage format: new fields are only ever added at the end). Added in the follow-up of Phase 2A:
    mm / mmi = fewest board-to-par moves of a clear with no automatic move (man), sm / smi = fewest of a no-aid clear, sb / sbi = best score of a
    no-aid clear, ds = other difficulties seen besides std (another method or threshold set), bo = bests of older score versions {sv:[b,bi,sb,sbi]}
-   (b / sb are always within the score version bv) */
-const REC_PK=['n','c','g','a','L','al','f','fi','fd','l','sf','si','sd','b','bi','bd','bv','m','mi','mp','o','oi','x','xi','std','stds','stdi','lsd','lay','mm','mmi','sm','smi','sb','sbi','ds','bo'];
-const REC_PT=new Set(['al','f','l','sf']),REC_PD=new Set(['fd','sd','bd','std','lsd']),REC_PI=new Set(['si','bi','mi','oi','xi','stdi','mmi','smi','sbi']);
+   (b / sb are always within the score version bv).
+   Added in the final step of Phase 2A: smm / smmi = fewest of a clear that was both no-aid and without automatic moves (the same play),
+   t / ti = fastest clear (ms, only records whose time is complete: tOk), ts / tsi = fastest no-aid clear, sx / sxi = best (par - moves) of a
+   no-aid clear (par of that play). Derived, not stored: cleared at or under par = x >= 0, under par = x > 0, no-aid at or under par = sx >= 0.
+   Every compound condition comes from one play; bests of different plays are never combined. */
+const REC_PK=['n','c','g','a','L','al','f','fi','fd','l','sf','si','sd','b','bi','bd','bv','m','mi','mp','o','oi','x','xi','std','stds','stdi','lsd','lay','mm','mmi','sm','smi','sb','sbi','ds','bo','smm','smmi','t','ti','ts','tsi','sx','sxi'];
+const REC_PT=new Set(['al','f','l','sf']),REC_PD=new Set(['fd','sd','bd','std','lsd']),REC_PI=new Set(['si','bi','mi','oi','xi','stdi','mmi','smi','sbi','smmi','ti','tsi','sxi']),REC_PS={ts:'t',sx:'x',smm:'sm'};
 /* compact storage of one problem summary: a tuple in REC_PK order; times as base-36 seconds; difficulty "star@n" (n = index into algs);
    1 = "same as the first clear" for ids, "same as std" for difficulties, "same as the first clear" for the last / first no-aid clear time.
    Times keep whole seconds (rounded down). */
@@ -1138,11 +1147,13 @@ function recEnc(P,algs){const ai=a=>{let i=algs.indexOf(a);if(i<0){algs.push(a);
   if(REC_PT.has(k)){if((k==='l'||k==='sf')&&v===P.f)return 1;return Math.floor(Date.parse(v)/1000).toString(36)}
   if(REC_PD.has(k)){if(k!=='std'&&v===P.std)return 1;const j=v.lastIndexOf('@');return v.slice(0,j)+'@'+ai(v.slice(j+1))}
   if(k==='ds')return v.map(d=>{const j=d.lastIndexOf('@');return d.slice(0,j)+'@'+ai(d.slice(j+1))});
+  if(REC_PS[k]&&v===P[REC_PS[k]])return'=';   /* the same as another field (common: the fastest no-aid clear is the fastest clear) */
   if(REC_PI.has(k)&&v===P.fi)return 1;return v});
  while(a.length&&a[a.length-1]==null)a.pop();return a}
 function recDec(a,algs){const P={},raw={};REC_PK.forEach((k,i)=>{if(a[i]!=null)raw[k]=a[i]});
  const dd=v=>{const j=v.lastIndexOf('@');return v.slice(0,j)+'@'+algs[+v.slice(j+1)]};
  for(const k in raw){const v=raw[k];if(REC_PT.has(k)){if(v!==1)P[k]=new Date(parseInt(v,36)*1000).toISOString()}else if(k==='std')P[k]=dd(v);else if(k==='ds')P[k]=v.map(dd);else if(!REC_PD.has(k)&&!REC_PI.has(k))P[k]=v}
+ for(const k in raw)if(raw[k]==='='&&REC_PS[k])P[k]=P[REC_PS[k]];
  for(const k in raw){const v=raw[k];if((k==='l'||k==='sf')&&v===1)P[k]=P.f;else if(REC_PD.has(k)&&k!=='std')P[k]=v===1?P.std:dd(v);else if(REC_PI.has(k))P[k]=v===1?P.fi:v}
  return P}
 function recCkGet(g){const c=recLsGet('rec:'+g+':ck'),S={v:REC_V,q:0,n:0,prob:{},life:{},streak:{},legacy:{},migr:null};if(!c)return S;
@@ -1150,6 +1161,9 @@ function recCkGet(g){const c=recLsGet('rec:'+g+':ck'),S={v:REC_V,q:0,n:0,prob:{}
 function recCkPut(g,S){const algs=[],prob={};for(const pid in S.prob)prob[pid]=recEnc(S.prob[pid],algs);
  return recLsPut('rec:'+g+':ck',{v:REC_V,q:S.q,n:S.n,algs,prob,life:S.life,streak:S.streak,legacy:S.legacy,migr:S.migr})}
 const recSelf=r=>r.end==='clear'&&r.hint===0&&r.undo===0&&r.rescue===0;
+/* no automatic move in the play: recorded (man), or a game that has no automatic moves at all (Pyramid / TriPeaks / Spider: certain by the rules,
+   also for records written before man existed). A FreeCell / Klondike record without man is unknown and never counts. */
+const recMan=r=>r.man===true||(r.man===undefined&&!!REC_NOAUTO[r.g]);
 /* fold one record into a summary (records are folded in q order; a record at or below S.q is already in it) */
 function recFold(S,r){if(!r||r.q<=S.q)return;S.q=r.q;S.n++;const clear=r.end==='clear',ds=recDs(r.std),self=recSelf(r);
  const P=S.prob[r.pid]||(S.prob[r.pid]={n:0,c:0,g:0,a:0});P.n++;
@@ -1160,7 +1174,10 @@ function recFold(S,r){if(!r||r.q<=S.q)return;S.q=r.q;S.n++;const clear=r.end==='
     P.b=w?w[0]:null;P.bi=w?w[1]:null;P.bd=null;P.sb=w?w[2]:null;P.sbi=w?w[3]:null;if(!Object.keys(bo).length)delete P.bo}
    P.bv=sv;if(P.b==null||r.score>P.b){P.b=r.score;P.bi=r.id;P.bd=ds}if(self&&(P.sb==null||r.score>P.sb)){P.sb=r.score;P.sbi=r.id}}
   if(self&&r.am!=null&&(P.sm==null||r.am<P.sm)){P.sm=r.am;P.smi=r.id}
-  if(r.man===true&&r.am!=null&&(P.mm==null||r.am<P.mm)){P.mm=r.am;P.mmi=r.id}
+  const man=recMan(r);if(man&&r.am!=null&&(P.mm==null||r.am<P.mm)){P.mm=r.am;P.mmi=r.id}
+  if(self&&man&&r.am!=null&&(P.smm==null||r.am<P.smm)){P.smm=r.am;P.smmi=r.id}
+  if(r.tOk===true&&typeof r.ms==='number'&&r.ms>0){if(P.t==null||r.ms<P.t){P.t=r.ms;P.ti=r.id}if(self&&(P.ts==null||r.ms<P.ts)){P.ts=r.ms;P.tsi=r.id}}
+  if(self&&r.am!=null&&r.par!=null&&(P.sx==null||r.par-r.am>P.sx)){P.sx=r.par-r.am;P.sxi=r.id}
   if(r.am!=null&&(P.m==null||r.am<P.m)){P.m=r.am;P.mi=r.id;P.mp=r.par}
   if(r.mv!=null&&(P.o==null||r.mv<P.o)){P.o=r.mv;P.oi=r.id}
   if(r.am!=null&&r.par!=null&&(P.x==null||r.par-r.am>P.x)){P.x=r.par-r.am;P.xi=r.id}}
@@ -1256,6 +1273,14 @@ function recProb(g){return recState(g).prob}
    of distinct cleared ones and of distinct ones cleared without any aid */
 function recSetStatus(g,dr){const P=recProb(g),out={alg:REC_ALG[g],stars:[1,2,3,4,5].map(s=>({s,n:0,clear:0,self:0}))};
  for(const p of recProblems(g,dr)||[]){const s=recEng(g).level(p.n),x=out.stars[s-1],e=P[recPidCard(g,p.sd,dr)];x.n++;if(e&&(e.c>0||e.L))x.clear++;if(e&&e.sf)x.self++}return out}
+/* the mode of a problem id: Klondike kl:<draw>:<seed> -> d<draw>, Spider sp:<suits>_<rule>:<hash> -> <suits>_<rule>, the others '-' (as recFold) */
+const recModeOf=pid=>{const a=pid.split(':');return a[0]==='kl'?'d'+a[1]:a[0]==='sp'?a[1]:'-'};
+/* distinct problems per mode and difficulty (star@method; a problem seen under several methods counts under each; '?' = not rated):
+   le = cleared at or under par, lt = under par, sle = no-aid and at or under par in the same play. Derived from the summaries (no extra storage);
+   a problem cleared many times counts once. */
+function recAchCount(g){const out={},P=recProb(g);for(const pid in P){const p=P[pid];if(!p.c)continue;const M=out[recModeOf(pid)]||(out[recModeOf(pid)]={});
+  for(const d of new Set([p.std||'?'].concat(p.ds||[]))){const X=M[d]||(M[d]={le:0,lt:0,sle:0});if(p.x!=null&&p.x>=0)X.le++;if(p.x!=null&&p.x>0)X.lt++;if(p.sx!=null&&p.sx>=0)X.sle++}}
+ return out}
 /* the stored history of game g (newest REC_MAX records, oldest first) */
 const recHist=g=>recHistGet(g).recs;
 // core/60_backup.js - save-data management (Phase 2A follow-up, 2026-12-01): storage usage, backup to a file, restore from a file,
@@ -1272,7 +1297,7 @@ const recHist=g=>recHistGet(g).recs;
 //   After a restore every other write is blocked (LSraw.lock) until the page is reloaded, so stale in-memory data cannot overwrite it.
 const BK_FMT='solitaire-lab-save',BK_FV=1,BK_QUOTA=5242880,BK_SUMALG='fnv1a32+mix32';
 const BK_PFX=['app:','rec:','hon:','spider:','freecell:','klondike:','pyramid:','tripeaks:'];
-const BK_LOCAL=new Set(['app:bk','app:cap','app:rst','app:rstold']),BK_CACHE=new Set(['spider:graph']);
+const BK_LOCAL=new Set(['app:bk','app:cap','app:rst','app:rstold','app:rstidb','app:rstnote']),BK_CACHE=new Set(['spider:graph']);
 const BK={shown:0,failShown:0,tabShown:0,bootMsg:null,ch:null,tab:Math.random().toString(36).slice(2)};
 const bkMine=k=>BK_PFX.some(p=>k.startsWith(p)),bkIn=k=>bkMine(k)&&!BK_LOCAL.has(k)&&!BK_CACHE.has(k);
 /* categories shown in the usage table */
@@ -1308,35 +1333,65 @@ function bkCheck(txt){if(typeof txt!=='string'||!txt.trim())return{err:'ファ�
  if(B.sumAlg!==BK_SUMALG||typeof B.sum!=='string'||B.sum!==bkSum(D))return{err:'整合性の確認に失敗しました（ファイルが壊れているか、書き換えられています）'};
  if(typeof B.created!=='string'||isNaN(Date.parse(B.created)))return{err:'作成日時が正しくありません'};
  return{B}}
-/* replace the app's data by D (all or nothing as far as the browser allows). Returns {ok} / {err} (current data kept) / {stuck, cur} */
-function bkApply(B){const D=B.data,cur=bkCollect(),mark={v:1,phase:'run',at:recNow(),sum:B.sum,created:B.created,old:false};
- const M=()=>LSraw.rawSet('app:rst',JSON.stringify(mark)),wipe=()=>{for(const k of LSraw.keys())if(bkIn(k))LSraw.rawDel(k)};
- const back=()=>{wipe();let ok=true;for(const k in cur)if(!LSraw.rawSet(k,cur[k]))ok=false;return ok};
+/* ---- the copy of the current data during a restore: IndexedDB (used only for this, not as a storage of the app's data), else this storage ----
+   A restore never deletes anything before a copy of the current data is stored AND read back equal; without a copy it stops and changes nothing. */
+const BK_IDB='solitaire-lab-restore';
+function bkIdb(){return new Promise((res,rej)=>{if(BK.idbOff||typeof indexedDB==='undefined'||!indexedDB)return rej(new Error('no IndexedDB'));
+ let q,done=0;const to=setTimeout(()=>{if(!done){done=1;rej(new Error('IndexedDB timeout'))}},4000);
+ try{q=indexedDB.open(BK_IDB,1)}catch(e){clearTimeout(to);return rej(e)}
+ q.onupgradeneeded=()=>{try{q.result.createObjectStore('c')}catch(e){}};
+ q.onsuccess=()=>{clearTimeout(to);if(done){try{q.result.close()}catch(e){}return}done=1;res(q.result)};q.onerror=()=>{clearTimeout(to);if(!done){done=1;rej(q.error)}};q.onblocked=()=>{}})}
+function bkIdbOp(mode,f){return bkIdb().then(db=>new Promise((res,rej)=>{let t,rq;try{t=db.transaction('c',mode);rq=f(t.objectStore('c'))}catch(e){try{db.close()}catch(_){}return rej(e)}
+ t.oncomplete=()=>{try{db.close()}catch(_){}res(rq?rq.result:undefined)};t.onerror=t.onabort=()=>{try{db.close()}catch(_){}rej(t.error||new Error('IndexedDB'))}}))}
+const bkIdbPut=(k,v)=>bkIdbOp('readwrite',s=>s.put(v,k)),bkIdbGet=k=>bkIdbOp('readonly',s=>s.get(k)),bkIdbDel=k=>bkIdbOp('readwrite',s=>s.delete(k));
+const bkWipe=()=>{for(const k of LSraw.keys())if(bkIn(k))LSraw.rawDel(k)};
+function bkPutAll(D){bkWipe();for(const k of Object.keys(D))if(typeof D[k]!=='string'||!LSraw.rawSet(k,D[k]))return false;return true}
+/* store the copy and check it; returns 'idb' | 'ls' | null (no copy: the restore must not start) */
+async function bkSecure(cur,cs){
+ try{LSraw.rawSet('app:rstidb','1');await bkIdbPut('old',{sum:cs,data:cur});const g=await bkIdbGet('old');if(g&&g.sum===cs&&g.data&&bkSum(g.data)===cs)return'idb'}catch(e){}
+ try{await bkIdbDel('old')}catch(e){}LSraw.rawDel('app:rstidb');
+ const s=JSON.stringify({sum:cs,data:cur});if(LSraw.rawSet('app:rstold',s)&&LSraw.raw('app:rstold')===s)return'ls';
+ LSraw.rawDel('app:rstold');return null}
+function bkDropCopy(where){LSraw.rawDel('app:rstold');if(where!=='ls'){bkIdbDel('old').then(()=>LSraw.rawDel('app:rstidb'),()=>{})}}
+/* replace the app's data by B.data. Order: copy (verified) -> marker app:rst -> lock -> delete and write -> remove the marker (this is the commit:
+   from then on the restore stands) -> remove the copy. A failed write puts the current data back from memory at once.
+   Returns {ok} / {err} (nothing changed) / {stuck, cur} (could not even write back: the marker and the copy stay, the next start puts it back). */
+async function bkApply(B){const D=B.data,cur=bkCollect(),cs=bkSum(cur),lk0=LSraw.lock,m0=LSraw.raw('app:rst');
+ const where=await bkSecure(cur,cs);
+ if(!where)return{err:'復元前のデータを退避する場所を確保できなかったため、復元を行いませんでした。今のデータは変わっていません。',noCopy:1};
+ const mark={v:2,phase:'run',at:recNow(),sum:B.sum,created:B.created,old:where,oldSum:cs};
+ if(!LSraw.rawSet('app:rst',JSON.stringify(mark))){bkDropCopy(where);return{err:'保存領域に空きがなく、復元を始められませんでした。今のデータは変わっていません。'}}
  LSraw.lock=1;
- if(!M()){LSraw.lock=0;return{err:'保存領域に空きがなく、復元を始められませんでした。今のデータは元のままです'}}
- const run=withOld=>{if(withOld){if(!LSraw.rawSet('app:rstold',JSON.stringify(cur)))return'noold';mark.old=true;if(!M()){LSraw.rawDel('app:rstold');mark.old=false;M();return'noold'}}
-  wipe();for(const k of Object.keys(D))if(!LSraw.rawSet(k,D[k]))return'fail';return'ok'};
- let r=run(true);
- if(r==='noold')r=run(false);
- else if(r==='fail'){if(!back())return{stuck:1,cur};LSraw.rawDel('app:rstold');mark.old=false;M();r=run(false)}   /* retry without the copy (it may be what took the room) */
- if(r!=='ok'){if(!back())return{stuck:1,cur};LSraw.rawDel('app:rstold');LSraw.rawDel('app:rst');LSraw.lock=0;return{err:'保存領域が足りず、復元できませんでした。今のデータは元のままです'}}
- mark.phase='done';if(!M()){LSraw.rawDel('app:rstold');M()}   /* 'done': a start after this point only tidies up (never rolls back a finished restore) */
- LSraw.rawDel('app:rstold');LSraw.rawDel('app:rst');
+ if(!bkPutAll(D)){
+  if(bkPutAll(cur)){if(m0!=null)LSraw.rawSet('app:rst',m0);else LSraw.rawDel('app:rst');bkDropCopy(where);LSraw.lock=lk0;
+   return{err:'保存領域が足りず、復元できませんでした。今のデータは元のままです。'+(where==='ls'?'（退避のための空きも必要です。ヒントの保存を消すと空きができます）':'')}}
+  return{stuck:1,cur}}
+ LSraw.rawDel('app:rst');bkDropCopy(where);
  const bk=LSraw.get('app:bk')||{};bk.rs={at:recNow(),from:B.created,app:B.app||null};LSraw.rawSet('app:bk',JSON.stringify(bk));
  try{if(BK.ch)BK.ch.postMessage({t:'restored',id:BK.tab})}catch(e){}
  return{ok:true}}   /* LSraw.lock stays on until the page is reloaded */
-/* start-up: a restore that did not finish */
-function bkBoot(){const m=LSraw.get('app:rst');if(!m)return;
- if(m.phase==='done'){LSraw.rawDel('app:rstold');LSraw.rawDel('app:rst');return}
- let O=null;if(m.old){try{O=JSON.parse(LSraw.raw('app:rstold'))}catch(e){}}
- if(bkObj(O)){for(const k of LSraw.keys())if(bkIn(k))LSraw.rawDel(k);let ok=true;for(const k in O)if(typeof O[k]!=='string'||!LSraw.rawSet(k,O[k]))ok=false;
-  if(ok){LSraw.rawDel('app:rstold');LSraw.rawDel('app:rst');BK.bootMsg='rolled'}else BK.bootMsg='stuck';
-  try{ARC.clear();(LSraw.get('spider:arc')||[]).forEach(a=>ARC.set(a.h,a))}catch(e){}   /* the archive was read at load time (core/30): read it again */
-  return}
- BK.bootMsg='partial'}
-function bkBootNotice(){const m=BK.bootMsg;if(!m)return false;BK.bootMsg=null;BK.shown=1;
+/* start-up (before anything else reads or writes): a restore that did not finish is undone from the copy. Until that is done every write of
+   the app is blocked (LSraw.lock): no game save, no play record, no stock. */
+function bkBoot(){const m=LSraw.get('app:rst');const note=LSraw.raw('app:rstnote');if(note){LSraw.rawDel('app:rstnote');BK.bootMsg=note}
+ if(!m){LSraw.rawDel('app:rstold');if(LSraw.raw('app:rstidb'))setTimeout(()=>bkIdbDel('old').then(()=>LSraw.rawDel('app:rstidb'),()=>{}),3000);return}   /* copies left behind after a finished restore */
+ if(m.phase==='done'){bkDropCopy('idb');LSraw.rawDel('app:rst');return}   /* marker of the previous version: that restore had finished */
+ LSraw.lock=1;BK.recov=m;
+ if(m.old==='idb'){BK.bootMsg='wait';bkRecoverIdb(m);return}
+ let O=null;try{O=JSON.parse(LSraw.raw('app:rstold'))}catch(e){}
+ const D=O&&O.data&&O.sum?(bkSum(O.data)===O.sum?O.data:null):(m.old===true&&bkObj(O)?O:null);   /* {sum,data}; the previous version stored the data itself */
+ if(D&&bkPutAll(D)){LSraw.rawDel('app:rst');LSraw.rawDel('app:rstold');LSraw.lock=0;BK.recov=null;BK.bootMsg='rolled';
+  try{ARC.clear();(LSraw.get('spider:arc')||[]).forEach(a=>ARC.set(a.h,a))}catch(e){}return}   /* the archive was read at load time (core/30): read it again */
+ BK.bootMsg='stuck'}
+async function bkRecoverIdb(m){let g=null;try{g=await bkIdbGet('old')}catch(e){}
+ if(g&&g.data&&bkSum(g.data)===(m.oldSum||g.sum)&&bkPutAll(g.data)){LSraw.rawDel('app:rst');LSraw.rawSet('app:rstnote','rolled');
+  try{await bkIdbDel('old');LSraw.rawDel('app:rstidb')}catch(e){}
+  modal('<b>元のデータに戻しました</b>再読み込みします…',[]);setTimeout(()=>{try{location.reload()}catch(e){}},300);return}
+ BK.bootMsg='stuck';bkBootNotice(true)}
+function bkBootNotice(force){const m=BK.bootMsg;if(!m)return false;if(!force&&m==='wait'){BK.shown=1;modal('<b>データを戻しています</b>前回のセーブデータの復元が途中で終わっていたため、復元する前のデータに戻しています。<br><small>終わるまでお待ちください。</small>',[]);return true}
+ BK.bootMsg=null;BK.shown=1;
  if(m==='rolled')modal('<b>復元を取り消しました</b>前回のセーブデータの復元が途中で終わっていたため、復元する前のデータに戻しました。<br><small>もう一度「オプション → セーブデータ管理 → 復元する」から復元してください。</small>',[['閉じる']],'warn');
- else modal('<b>復元が途中で終わっています</b>前回のセーブデータの復元が途中で終わり、データの一部だけが置き換わっている可能性があります（元のデータを退避する空きがありませんでした）。<br><small>同じバックアップファイルで、もう一度復元してください。</small>',[['復元する',()=>bkRestoreOpen()],['閉じる']],'warn');
+ else if(m==='stuck')modal('<b>元のデータに戻せませんでした</b>前回のセーブデータの復元が途中で終わっていますが、退避した復元前のデータを読み出せませんでした。データの一部だけが置き換わっている可能性があるため、保存を止めています。<br><small>再読み込みしてもう一度試すか、バックアップファイルで復元してください。</small>',
+  [['もう一度試す',()=>{try{location.reload()}catch(e){}}],['バックアップファイルで復元する',()=>bkRestoreOpen()],['今のデータのまま使う',()=>modal('<b>今のデータのまま使う</b>一部だけ置き換わっている可能性のあるデータのまま、保存を再開しますか？<br><small>元に戻すことはできなくなります。</small>',[['このまま使う',()=>{LSraw.rawDel('app:rst');LSraw.lock=0;BK.recov=null;toast('保存を再開しました')}],['やめる',()=>{BK.bootMsg='stuck';bkBootNotice()}]],'warn')]],'warn');
  return true}
 /* ---- files ---- */
 /* save a text file: in the claude.ai artifact viewer through its downloads capability (it asks for confirmation; it may be declined), elsewhere
@@ -1351,7 +1406,7 @@ function bkCopy(txt){try{navigator.clipboard.writeText(txt).then(()=>toast('コ�
 /* write a backup file (B: a backup already built, e.g. the data held in memory after a failed restore; back: where 閉じる returns) */
 function bkExport(back,B){B=B||bkBuild();const txt=JSON.stringify(B),name='solitaire_save_'+bkStamp(B.created)+'.json';saveTextFile(name,txt);
  const bk=LSraw.get('app:bk')||{};Object.assign(bk,{at:B.created,n:B.n,chars:B.chars,sum:B.sum,app:B.app});LSraw.put('app:bk',bk);
- modal('<b>書き出し</b><p>セーブデータをファイル「'+name+'」に書き出しました（'+B.n+'項目・約'+bkMan(B.chars)+'文字）。</p><small>ファイルが保存されない場合は「コピー」で内容をコピーし、メモなどに貼り付けて保管してください。ファイルは端末の中だけで作り、どこにも送信しません。</small>',
+ modal('<b>書き出し</b><p>セーブデータのファイル「'+name+'」の書き出しを行いました（'+B.n+'項目・約'+bkMan(B.chars)+'文字）。</p><small>保存が完了したかどうかは、アプリからは確認できません。端末のファイル（ダウンロード）にあることを確かめてください。保存されていない場合は「コピー」で内容をコピーし、メモなどに貼り付けて保管してください。ファイルは端末の中だけで作り、どこにも送信しません。</small>',
   [['コピー',()=>{bkCopy(txt);modal('<b>書き出し</b>コピーしました。',[['閉じる',back||showSave]])}],['閉じる',back||showSave]],'parch')}
 /* ---- the save-data screen (options) ---- */
 function showSave(){const U=bkUsage(),bk=LSraw.get('app:bk')||{},pct=Math.round(U.pct*1000)/10,lv=capLevel(U.pct);
@@ -1362,7 +1417,7 @@ function showSave(){const U=bkUsage(),bk=LSraw.get('app:bk')||{},pct=Math.round(
  bs.push(['閉じる']);
  modal('<b>セーブデータ管理</b><p>保存領域の使用量（概算）: 約'+bkMan(U.all)+' / 約'+bkMan(U.quota)+'文字（<b class="bk-pct">'+pct+'%</b>）</p><div class="bk-meter'+(lv?' l'+lv:'')+'"><i style="width:'+Math.min(100,pct)+'%"></i></div><p class="bk-note">'+note+'</p>'+
   '<table class="vft bk-t">'+rows+'</table>'+
-  '<p>最終バックアップ: '+(bk.at?bkDate(bk.at):'まだありません')+(bk.rs?'<br>最後の復元: '+bkDate(bk.rs.at)+'（'+bkDate(bk.rs.from)+' 作成のファイル）':'')+'</p>'+
+  '<p>最終書き出し操作: '+(bk.at?bkDate(bk.at):'まだありません')+(bk.rs?'<br>最後の復元: '+bkDate(bk.rs.at)+'（'+bkDate(bk.rs.from)+' 作成のファイル）':'')+'</p>'+
   '<small>使用量は概算です。この端末のブラウザがこのサイトのために持つ保存領域（約524万文字として計算。ブラウザにより異なります）について数えています。アプリ版とブラウザで開いたもの（サイトが違うもの）は保存領域が別です。書き出したファイルを別の端末やアプリ版で復元すると、データを移せます。</small>',bs,'parch')}
 function bkRestoreOpen(){
  modal('<b>セーブデータの復元</b><p>書き出したファイルを選んでください。</p><input type="file" id="bk-file" accept=".json,application/json,text/plain"><p><small>ファイルを選べない場合は、ファイルの内容を下に貼り付けて「読み込む」を押してください。</small></p><textarea id="bk-txt" placeholder="ここに貼り付け"></textarea>',
@@ -1378,20 +1433,35 @@ function bkConfirm(B){
  modal('<b>復元の確認</b><p>このファイルの内容で、この端末のセーブデータをすべて置き換えます。</p>'+bkDescribe(B.data)+'<p>作成日時 '+bkDate(B.created)+'・アプリの版 '+String(B.app||'不明').replace(/[<&]/g,'')+'・'+B.n+'項目</p>'+
   '<p>今の成績・記録・途中のゲーム・設定はこのファイルの内容に置き換わり、元に戻せません。先に今のデータを書き出しておくことをおすすめします。</p>',
   [['今のデータを書き出す',()=>bkExport(()=>bkConfirm(B)),'vfo'],['置き換えて復元する',()=>bkDo(B)],['やめる',showSave]],'warn')}
-function bkDo(B){const r=bkApply(B);
+async function bkDo(B){modal('<b>復元しています</b>そのままお待ちください…',[]);let r;try{r=await bkApply(B)}catch(e){r={err:'復元できませんでした（'+String(e&&e.message||e)+'）。今のデータは変わっていません。'}}
  if(r.ok){modal('<b>復元しました</b>再読み込みします…',[['再読み込み',()=>{try{location.reload()}catch(e){}}]]);setTimeout(()=>{try{location.reload()}catch(e){}},700);return}
- if(r.stuck){const C=bkWrap(r.cur);modal('<b>復元できませんでした</b>保存領域に書き込めず、今のデータを戻すこともできませんでした。今のデータはこの画面が開いている間だけ残っています。<br><b>必ず「今のデータを書き出す」でファイルに保存してください。</b>',[['今のデータを書き出す',()=>bkExport(()=>bkDo.stuck(C),C)]],'warn');bkDo.stuck=()=>modal('<b>復元できませんでした</b>今のデータを書き出したファイルで、あとから復元できます。',[['今のデータを書き出す',()=>bkExport(()=>bkDo.stuck(C),C)],['閉じる']],'warn');return}
+ if(r.stuck){const C=bkWrap(r.cur),again=()=>modal('<b>復元できませんでした</b>書き込みも元に戻すこともできませんでした。保存を止めています。<br><small>再読み込みすると、退避した復元前のデータから元に戻します。念のため、今のデータを書き出しておくこともできます。</small>',[['再読み込み',()=>{try{location.reload()}catch(e){}}],['今のデータを書き出す',()=>bkExport(again,C)]],'warn');again();return}
  modal('<b>復元できませんでした</b>'+r.err,[['閉じる',showSave]],'warn')}
 /* ---- storage watch ---- */
 /* at start and on the top screen only (never during a game); a notice is shown when the level rises, or again after 7 days at the same level
    (75 % or more) without a backup since the last notice; at most one notice per session. 60 % is internal (shown on the save-data screen only). */
-function capCheck(){if(typeof VIEW!=='undefined'&&VIEW!=='root')return;if(BK.shown)return;
+function capCheck(){if(typeof VIEW!=='undefined'&&VIEW!=='root'){bkNagHide();return}if(BK.shown||LSraw.lock)return;
  const U=bkUsage(),lv=capLevel(U.pct),C=LSraw.get('app:cap')||{lv:0,at:null};
- if(lv<75){if(C.lv!==lv){C.lv=lv;LSraw.put('app:cap',C)}return}
+ if(lv<75){if(C.lv!==lv){C.lv=lv;LSraw.put('app:cap',C)}bkNag();return}   /* at 75 % and more the storage notices already ask for a backup */
  const bk=LSraw.get('app:bk')||{},last=C.at?Date.parse(C.at):0,due=lv>(C.lv|0)||(Date.now()-last>7*864e5&&!(bk.at&&Date.parse(bk.at)>last));
  if(!due)return;C.lv=lv;C.at=recNow();LSraw.put('app:cap',C);BK.shown=1;const pct=Math.round(U.pct*100);
  if(lv>=85)modal('<b>保存領域の残りが少なくなっています</b>保存領域の使用量が約'+pct+'%（概算）になりました。いっぱいになると成績や途中のゲームを保存できなくなります。<br><small>オプション → セーブデータ管理 から書き出し（バックアップ）をしてください。</small>',[['セーブデータ管理',showSave],['閉じる']],'warn');
  else modal('<b>バックアップのおすすめ</b>保存領域の使用量が約'+pct+'%（概算）になりました。セーブデータを書き出して（バックアップ）おくことをおすすめします。',[['セーブデータ管理',showSave],['閉じる']])}
+/* ---- a quiet reminder to write a backup: 30 days after the last export (or, never exported, after the first play record); top screen only,
+   a small bar (not a dialog), never with a storage notice in the same session, again at most every 30 days. Nothing is forced. ---- */
+const BK_NAG=30*864e5;
+function bkFirstRec(bk){if(bk.first)return Date.parse(bk.first);let t=null;
+ for(const g of REC_GAMES){const h=recHistGet(g).recs;if(h.length&&h[0].t1){const x=Date.parse(h[0].t1);if(!isNaN(x)&&(t==null||x<t))t=x}
+  const c=recLsGet('rec:'+g+':ck');if(c&&c.n>0&&c.migr&&c.migr.at){const x=Date.parse(c.migr.at);if(!isNaN(x)&&(t==null||x<t))t=x}}   /* records folded away: the take-over time at the latest */
+ const M=recLsGet('rec:meta');if(M&&M.snap&&(Object.keys(M.snap.stats||{}).length||Object.values(M.snap.sets||{}).some(a=>a&&a.length)||(M.snap.arc||[]).length)){const x=Date.parse(M.at);if(!isNaN(x)&&(t==null||x<t))t=x}   /* older data taken over */
+ if(t!=null){bk.first=new Date(t).toISOString();LSraw.put('app:bk',bk)}return t}
+function bkNag(){const bk=LSraw.get('app:bk')||{},now=Date.now(),base=bk.at?Date.parse(bk.at):bkFirstRec(bk);
+ if(base==null||isNaN(base)||now-base<BK_NAG)return;if(bk.nag&&now-Date.parse(bk.nag)<BK_NAG)return;
+ bk.nag=new Date(now).toISOString();if(!LSraw.put('app:bk',bk))return;BK.shown=1;bkNagShow(!!bk.at)}
+function bkNagShow(had){bkNagHide();const e=document.createElement('div');e.id='bkn';e.setAttribute('role','status');
+ e.innerHTML='<span>'+(had?'前回の書き出しから30日以上たちました。':'セーブデータをまだ書き出していません。')+'<small>書き出しておくと、機種変更などのときに戻せます。</small></span><button class="go">書き出す</button><button class="x" aria-label="閉じる">×</button>';
+ e.querySelector('.go').onclick=()=>{bkNagHide();bkExport(()=>{})};e.querySelector('.x').onclick=bkNagHide;document.body.appendChild(e)}
+function bkNagHide(){const e=document.getElementById('bkn');if(e)e.remove()}
 /* a write failed (usually a full storage): nothing was deleted; once per session */
 function capFail(){if(BK.failShown||LSraw.lock)return;BK.failShown=1;BK.shown=1;
  setTimeout(()=>modal('<b>保存できませんでした</b>保存領域が不足している可能性があります（使用量 約'+Math.round(bkUsage().pct*100)+'%、概算）。これまでに保存したデータは消していません。<br><small>「セーブデータ管理」から書き出し（バックアップ）をしてください。スパイダーのヒントの保存（再計算できるデータ）を消すと空きができます。</small>',[['セーブデータ管理',showSave],['閉じる']],'warn'),0)}
@@ -1998,7 +2068,7 @@ addEventListener('resize',()=>{if(VIEW==='spider')render()});
 // core/70_views.js - screens: root (game selection) and one view per game.
 // History: entering a game pushes {sp:2}; the system Back returns to the root; Back at the root asks to exit (handled in 99_boot.js).
 const VIEWS={root:'v-root',spider:'app',freecell:'fc',klondike:'kl',pyramid:'py',tripeaks:'tp'};let popIgnore=0;
-function showView(v){abortDrags();plTick();rpTick();if(VF&&v!=='spider')vfLeave();VIEW=v;plTick();rpTick();for(const k in VIEWS){const e=$(VIEWS[k]);if(e)e.hidden=(k!==v)}if(v==='root'){if(ClearFx.active||clearing||Result.open){ClearFx.stop();clearing=0;Result.hide();$('md').style.display='none'}renderRoot();capCheck()}}
+function showView(v){abortDrags();plTick();rpTick();if(VF&&v!=='spider')vfLeave();VIEW=v;plTick();rpTick();for(const k in VIEWS){const e=$(VIEWS[k]);if(e)e.hidden=(k!==v)}if(v==='root'){if(ClearFx.active||clearing||Result.open){ClearFx.stop();clearing=0;Result.hide();$('md').style.display='none'}renderRoot()}capCheck()}
 /* the game name gets a ※ when that game has an interrupted game (pending() = at least one move made and not finished); a game opened but never played is NOT interrupted */
 function renderRoot(){for(const g in GAMES){const G=GAMES[g],p=!!(G.pending&&G.pending()),n=$('gn-'+g),sm=$('gs-'+g);
  if(n)n.textContent=G.name+(p?'※':'');if(sm){sm.textContent=p?'※ 途中のゲームがあります':(G.summary?G.summary():'');sm.classList.toggle('pd',p)}}}
@@ -2024,7 +2094,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-12-01 #a79b5e';
+const APP_VER='2026-12-02 #fbb464';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
