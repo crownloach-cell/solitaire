@@ -1291,10 +1291,11 @@ const recHist=g=>recHistGet(g).recs;
 //   New keys of later phases (titles / medals: the prefix 'hon:' is reserved for them; anything under 'rec:') are included automatically.
 //   sum = a 64-bit check value (two 32-bit hashes) over the sorted keys and values: it finds a broken or edited file (not a security seal).
 // Restore: the file is checked first (format, version, keys, every value parses and has the right shape, count, size, check value), then the
-//   player confirms. The writing is guarded: a marker app:rst is written first and, when there is room, a copy of the current data
-//   (app:rstold). Any failed write puts the current data back at once (it is also held in memory). If the app ends in the middle, the next
-//   start (bkBoot) puts the copy back; without a copy (no room for it) it asks for the same file again (the file holds all of the new data).
-//   After a restore every other write is blocked (LSraw.lock) until the page is reloaded, so stale in-memory data cannot overwrite it.
+//   player confirms. The writing is guarded (final step of Phase 2A, 2026-12-02): nothing is deleted before a copy of the current data is
+//   stored and read back equal (IndexedDB only for this, else app:rstold; no copy = no restore). Then the marker app:rst, the writes, and the
+//   removal of the marker (the commit). Any failed write puts the current data back at once (it is also held in memory). If the app ends in
+//   the middle, the next start (bkBoot) blocks every write and puts the copy back first. After a restore every other write is blocked
+//   (LSraw.lock) until the page is reloaded, so stale in-memory data cannot overwrite it.
 const BK_FMT='solitaire-lab-save',BK_FV=1,BK_QUOTA=5242880,BK_SUMALG='fnv1a32+mix32';
 const BK_PFX=['app:','rec:','hon:','spider:','freecell:','klondike:','pyramid:','tripeaks:'];
 const BK_LOCAL=new Set(['app:bk','app:cap','app:rst','app:rstold','app:rstidb','app:rstnote']),BK_CACHE=new Set(['spider:graph']);
@@ -2094,7 +2095,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-12-02 #fbb464';
+const APP_VER='2026-12-02 #29f4f5';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
