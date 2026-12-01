@@ -649,7 +649,8 @@ const key=s=>JSON.stringify([s.c,s.k,s.d]);
 /* per-game storage: keys are '<gameId>:<name>' (spider:save / spider:stats / spider:pool / spider:arc). All localStorage access goes through LS (guarded: storage can be unavailable, full or corrupt). */
 const LSraw={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},
- del(k){try{localStorage.removeItem(k)}catch(e){}}};
+ del(k){try{localStorage.removeItem(k)}catch(e){}},
+ put(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){LSraw.err=String(e&&e.name||e);return false}}};   // put: like set, but reports success (the play record needs it: core/50_record.js)
 const LSfor=g=>({k:n=>g+':'+n,get:n=>LSraw.get(g+':'+n),set:(n,v)=>LSraw.set(g+':'+n,v),del:n=>LSraw.del(g+':'+n)});
 const LS={k:n=>GAME.id+':'+n,get:n=>LSraw.get(LS.k(n)),set:(n,v)=>LSraw.set(LS.k(n),v),del:n=>LSraw.del(LS.k(n)),game:LSfor};   // LS = Spider's storage; LS.game('freecell') = another game's
 let VIEW='root';const GAMES={};   // current screen ('root' | game id) and the registry of games: GAMES[id]={enter,inProgress,summary}
@@ -932,17 +933,19 @@ function autoDest(c,n){const A=S.c[c],first=A[A.length-n],cands=[];
 let VF=null;
 function start(sv){const L=PR[GAME.vkey(cfg)].length;if(cfg.i>=L)cfg.i=0;fillPi();startP(PR[GAME.vkey(cfg)][cfg.i],sv)}
 /* startP: lay out problem p (restore sv = {S,H,ST} if given) */
-function startP(p,sv){if(!VF&&S&&ST&&ST.pl&&!ST.fin&&S.d<8)plRecord('abandon');const d=p.d;let q=0;const c=[];
+function startP(p,sv){if(!VF&&S&&ST&&ST.pl&&!ST.fin&&S.d<8)spCommit('abandon');const d=p.d;let q=0;const c=[];
  for(let i=0;i<10;i++){const n=i<4?6:5,col=[];for(let j=0;j<n;j++){const v=d[q++];col.push([v>>4,v&15,j==n-1?1:0])}c.push(col)}
  const k=[];while(q<104){const v=d[q++];k.push([v>>4,v&15])}
  S={c,k,d:0,m:0};H=[];sel=hint=null;sol=p.m;curP=p;
  const init=JSON.stringify(S);path=new Map();
  pathN=new Set();GW=new Set();GD=new Set();sol.forEach((m,i)=>{path.set(key(S),i);pathN.add(GAME.nkey(S));if(m[0]<0)GAME.deal();else GAME.move(m[0],m[1],m[2])});
  if(S.d!=8)alert('内部エラー: 解法の再生に失敗');
- S=sv?sv.S:JSON.parse(init);H=sv?sv.H:[];ST=sv?sv.ST:{hn:0,un:0,rs:0,v:5,mv:0,ud:0,rud:0,ms:0,idle:0,pk:VF?null:spPick};if(!VF)spPick=null;PT.t0=0;PT.last=performance.now();render();save();if(!VF)GAME.levelInit()
+ S=sv?sv.S:JSON.parse(init);H=sv?sv.H:[];ST=sv?sv.ST:{hn:0,un:0,rs:0,v:5,mv:0,ud:0,rud:0,ms:0,idle:0,pk:VF?null:spPick,play:recId('spider'),t0:recNow(),hs:0};
+ if(!ST.play){ST.play=recId('spider');ST.t0=null;ST.hs=null;ST.late=1}   /* a save from before Phase 2A: same play id from now on, start time and hints shown unknown */
+if(!VF)spPick=null;PT.t0=0;PT.last=performance.now();render();save();if(!VF)GAME.levelInit()
 }
-function act(f){H.push(JSON.stringify(S));if(ST.v===5)ST.mv=(ST.mv||0)+1;if(!ST.pl){ST.pl=1;if(!VF)stat(s=>{s.p++;s.sp[cfg.s]=(s.sp[cfg.s]||0)+1})}fxOn=1;f();fxOn=0;S.m++;sel=hint=null;render();save()}
-function save(){try{if(VF)return vfSave();plTick();S.d==8?LS.del('save'):LS.set('save',{cfg,S,H,ST,ph:curP&&hOf(curP)})}catch(e){}}
+function act(f){H.push(JSON.stringify(S));if(ST.v===5)ST.mv=(ST.mv||0)+1;if(!ST.pl){ST.pl=1;if(!VF)recCountPlay('spider:stats',ST.play,{sp:{},sw:{}},s=>{s.sp=s.sp||{};s.sp[cfg.s]=(s.sp[cfg.s]||0)+1})}fxOn=1;f();fxOn=0;S.m++;sel=hint=null;render();save()}
+function save(){try{if(VF)return vfSave();plTick();S.d==8?(ST.recOk&&LS.del('save')):LS.set('save',{cfg,S,H,ST,ph:curP&&hOf(curP)})}catch(e){}}
 // ui/render.js - effects, layout, toast/modal, render, tap + drag + snapping (lines moved verbatim from the former app.js)
 let FX=[],fxOn=0,YE=[],G={w:30,h:44,AH:500},fxEnd=0;
 function lay(col,AH,h){const dn=col.filter(x=>!x[2]).length,up=col.length-dn;let dO=Math.min(h*.14,6),uO=up>1?Math.min(h*.5,(AH-h-dn*dO)/(up-1)):0;if(uO<8&&up>1){dO=3;uO=Math.max(8,Math.min(h*.5,(AH-h-dn*3)/(up-1)))}return[dO,uO]}
@@ -1032,7 +1035,8 @@ function dealAnim(){if(!motionOk())return;const p=$('dl').getBoundingClientRect(
 // core/30_stats_archive.js - stats, score, cleared-problem archive (lines moved verbatim from the former app.js)
 function stat(f){try{const s=LS.get('stats')||{p:0,w:0,g:0,sp:{},sw:{},best:0,tot:0,ach:0,hn:0,un:0,rs:0,dl:0};f(s);LS.set('stats',s)}catch(e){}}
 const scoreOf=()=>Math.round(500+500*Math.min(1,sol.length/S.m)+10*sol.length+(ST.hn?0:150)+(ST.un?0:100)+(ST.rs?0:150));
-function rec(){const b=sol.length,mx=1400+10*b,sc=scoreOf();stat(s=>{s.w++;s.sw[cfg.s]=(s.sw[cfg.s]||0)+1;s.best=Math.max(s.best,sc);s.tot+=sc;s.ach+=sc/mx;s.hn+=ST.hn;s.un+=ST.un;s.rs+=ST.rs;s.dl+=S.m-b});const pr=plRecord('clear');PL_LAST=pr?pr.id:null;arcAdd(curP,GAME.vkey(cfg))}
+/* a clear: stats, play log, archive and play record go through one journal (core/50_record.js) before the save is dropped (Phase 2A) */
+function rec(){const pr=spCommit('clear');PL_LAST=pr?pr.id:null}
 function spiderStats(){let s=LS.get('stats');if(!s)return toast('まだ記録がありません');const r=k=>s.sp[k]?Math.round(100*(s.sw[k]||0)/s.sp[k])+'%':'-',w=s.w;
  modal(`<b>成績</b><br>プレイ ${s.p}／クリア ${w}／ギブアップ ${s.g}<br>クリア率 1スート ${r(1)}・2スート ${r(2)}・4スート ${r(4)}<br>最高 ${s.best}／平均 ${w?Math.round(s.tot/w):0}／達成率平均 ${w?Math.round(100*s.ach/w):0}%<br>基準との手数差(平均) ${w?(s.dl/w).toFixed(1):0}<br>ヒント ${s.hn}／アンドゥ ${s.un}／救済 ${s.rs}（クリアしたゲームの合計）`,[['閉じる']])};
 /* archive of cleared problems: only seed + hash kept for 45 days, problem body dropped */
@@ -1041,6 +1045,182 @@ const hsh=d=>{let h=2166136261;for(const v of d){h^=v;h=Math.imul(h,16777619)}re
 const hOf=p=>p.h||(p.h=hsh(p.d)),recent=p=>{const a=ARC.get(hOf(p));return!!a&&Date.now()-a.t<AVD};
 function arcAdd(p,key){ARC.set(hOf(p),{h:hOf(p),s:p.sd||null,k:key,t:Date.now()});LS.set('arc',[...ARC.values()]);
  for(const L of[PR[key],pool[key]||[]]){const i=L.indexOf(p);if(i>=0)L.splice(i,1)}savePool();}
+// core/50_record.js - Phase 2A (2026-12-01): the shared play record of all five games (the base for difficulty progress, titles, medals,
+// personal bests and growth records in later phases). Nothing here changes a game's rules, problems, difficulty or score.
+//
+// Storage (all new keys; the old keys <g>:stats / <g>:cleared / <g>:save / spider:plays / spider:arc are kept and still written):
+//   rec:<g>:hist  {v, last, recs:[record]}   the latest REC_MAX records of game g (one per finished play: clear / giveup / abandon)
+//   rec:<g>:ck    checkpoint = the fold of every record removed from hist (per problem summary, per mode totals, streaks) plus what
+//                 came over from the old data (legacy). The full summary is always ck + the hist records newer than ck.q, so trimming
+//                 the history never loses an achievement, and a crash between the two writes never counts a record twice.
+//   rec:jnl       write-ahead journal: a finished play is written here first, then applied step by step (old stats, cleared marks,
+//                 Spider plays / archive, history). Every step is idempotent (play id markers), so a crash anywhere is repaired at the
+//                 next start (recBoot) without double counting. The game's unfinished-game save is deleted only after the journal applied.
+//   rec:meta      migration state (done once; re-running gives the same result).
+// Unknown values are null (never 0). A record never changes after it is written (difficulty at play time stays as it was).
+const REC_V=1,REC_MAX=800,REC_BATCH=50,REC_SV='s1',REC_GAMES=['spider','freecell','klondike','pyramid','tripeaks'],REC_GP={spider:'sp',freecell:'fc',klondike:'kl',pyramid:'py',tripeaks:'tp'};
+const REC={S:{},pend:[],err:null};
+const recLsGet=k=>LSraw.get(k),recLsPut=(k,v)=>LSraw.put(k,v),recLsDel=k=>LSraw.del(k);
+const recNow=()=>new Date().toISOString();
+/* play id: game prefix + time + random (unique per play; kept in the unfinished-game save, so a resumed game keeps it) */
+const recId=g=>REC_GP[g]+Date.now().toString(36)+Math.floor(Math.random()*46656).toString(36).padStart(3,'0');
+/* a longer layout hash for Spider (2 x 32 bits: FNV-1a and a Murmur3-style mix); the old 32-bit hOf stays the problem id for compatibility */
+function recHash64(d){let a=2166136261,b=0x9747b28c;for(const v of d){a^=v;a=Math.imul(a,16777619);let k=Math.imul(v+1,0xcc9e2d51);k=(k<<15)|(k>>>17);k=Math.imul(k,0x1b873593);b^=k;b=(b<<13)|(b>>>19);b=(Math.imul(b,5)+0xe6546b64)|0}
+ b^=d.length;b^=b>>>16;b=Math.imul(b,0x85ebca6b);b^=b>>>13;b=Math.imul(b,0xc2b2ae35);b^=b>>>16;return(a>>>0).toString(36).padStart(7,'0')+(b>>>0).toString(36).padStart(7,'0')}
+/* difficulty used for honours (standard method of each game; Spider 2 / 4 suits = the beginner player's 120 games, whatever the option shows) */
+const REC_ALG={freecell:'fc-n1',klondike:'kl-n1',pyramid:'py-n1',tripeaks:'tp-n1',spider1:'sp-lv1'};
+const recThId=key=>{const t=DIFFTH.keys[key];if(!t)return'';let h=0;for(const c of JSON.stringify(t.b))h=(Math.imul(h,31)+c.charCodeAt(0))|0;return(h>>>0).toString(36)};
+function recStdSpider(p,key){if(DIFFTH.keys[key]){const ok=p&&p.ev&&p.ev.v===DIFFTH.alg;return{s:ok?stkStarOf(p.ev.prog,key):null,a:DIFFTH.alg+'/'+recThId(key)}}
+ return{s:p&&p.lv?p.lv:null,a:REC_ALG.spider1}}
+const recDs=d=>d&&d.s!=null?d.s+'@'+d.a:null;
+/* new play state of the four card games (kept in their save as rp). ah = automatic home setting at the start (FreeCell / Klondike only) */
+function recNewPlay(g,ah){return{v:1,id:recId(g),t0:recNow(),tOk:true,ms:0,idle:0,ops:0,am:0,ud:0,rud:0,hs:0,ah:ah==null?null:ah?1:0,ahc:ah==null?null:false}}
+/* a save from before this version: same id from now on, but the start time, the cumulative counts and the board-to-par moves are unknown */
+function recLatePlay(g,mv,amKnown){return{v:1,id:recId(g),late:true,t0:null,tOk:false,ms:0,idle:0,ops:null,am:amKnown?mv:null,ud:null,rud:null,hs:null,ah:null,ahc:null}}
+/* play time of the four card games: counted while the game's screen is shown and the page visible; a stretch without touches counts for at most
+   PL_IDLE (as Spider's play log). Run-time fields _t / _l are not meaningful after a reload (reset on restore). */
+const RP={};
+function rpTick(){const now=performance.now();for(const g in RP){const p=RP[g];if(!p)continue;
+ if(p._t){const end=Math.min(now,Math.max(p._l||0,p._t)+PL_IDLE);p.ms=(p.ms||0)+Math.max(0,end-p._t);p.idle=(p.idle||0)+Math.max(0,now-Math.max(end,p._t))}
+ p._t=(VIEW===g&&!p.done&&!(typeof document!=='undefined'&&document.hidden))?now:0}}
+function rpTouch(g){rpTick();if(RP[g])RP[g]._l=performance.now()}
+function rpSet(g,p){if(p){p._t=0;p._l=performance.now()}RP[g]=p;rpTick();return p}
+const rpSave=p=>{if(!p)return p;const o=Object.assign({},p);delete o._t;delete o._l;return o};
+try{document.addEventListener('visibilitychange',rpTick)}catch(e){}
+try{[['fc','freecell'],['kl','klondike'],['py','pyramid'],['tp','tripeaks']].forEach(([id,g])=>{const e=document.getElementById(id);if(e&&e.addEventListener)e.addEventListener('pointerdown',()=>rpTouch(g),true)})}catch(e){}
+/* the record of a finished play of one of the four card games. o: {g, pid, mode, dr, end, par, mv, score, aids:{hn,un,rs}, rp, std, shown} */
+function recCard(o){const p=o.rp||{},clear=o.end==='clear',max=o.par==null?null:1400+10*o.par;rpTick();
+ return{v:REC_V,id:p.id,pid:o.pid,lay:null,g:o.g,mode:o.mode||null,s:null,doe:null,dr:o.dr==null?null:o.dr,app:APP_VER,src:'new',
+  end:o.end,t0:p.t0||null,t1:recNow(),ms:p.tOk?Math.round(p.ms||0):null,tOk:!!p.tOk,
+  shown:o.shown==null?null:o.shown,shownBy:'std',std:o.std,par:o.par,
+  mv:o.mv,ops:p.ops==null?null:p.ops,auto:p.ah==null?null:(p.am==null?null:p.am-o.mv),am:p.am==null?null:p.am,ud:p.ud==null?null:p.ud,rud:p.rud==null?null:p.rud,
+  score:clear?o.score:null,max,sv:REC_SV,ach:clear&&max?Math.round(o.score/max*1e4)/1e4:null,
+  hint:o.aids.hn|0,hintShown:p.hs==null?null:p.hs,undo:o.aids.un|0,rescue:o.aids.rs|0,ah:p.ah==null?null:p.ah,ahc:p.ahc==null?null:p.ahc}}
+/* legacy stats update carried in the journal (same formulas as before; applied once per play id: marker _r in the stats object) */
+const REC_STDEF={p:0,w:0,g:0,best:0,tot:0,ach:0,hn:0,un:0,rs:0,dl:0};
+function recStClear(k,r,extra){const o={k,def:Object.assign({},REC_STDEF,extra&&extra.def),inc:{w:1,tot:r.score,ach:r.score/r.max,hn:r.hint,un:r.undo,rs:r.rescue,dl:r.mv-r.par},max:{best:r.score}};if(extra&&extra.map)o.map=extra.map;return o}
+const recStGive=(k,def)=>({k,def:Object.assign({},REC_STDEF,def),inc:{g:1}});
+/* the first move of a play counts as a play in the old stats; the marker _p (play id) keeps a crash + replay from counting it twice */
+function recCountPlay(k,id,def,f){const o=Object.assign({},REC_STDEF,def,recLsGet(k)||{});if(id&&o._p===id)return;o.p++;if(f)f(o);if(id)o._p=id;recLsPut(k,o)}
+
+// ---- history and checkpoint ----
+const recHistGet=g=>{const h=recLsGet('rec:'+g+':hist');return h&&Array.isArray(h.recs)?h:{v:REC_V,last:0,recs:[]}};
+const REC_PK=['n','c','g','a','L','al','f','fi','fd','l','sf','si','sd','b','bi','bd','bv','m','mi','mp','o','oi','x','xi','std','stds','stdi','lsd','lay'];
+const REC_PT=new Set(['al','f','l','sf']),REC_PD=new Set(['fd','sd','bd','std','lsd']),REC_PI=new Set(['si','bi','mi','oi','xi','stdi']);
+/* compact storage of one problem summary: a tuple in REC_PK order; times as base-36 seconds; difficulty "star@n" (n = index into algs);
+   1 = "same as the first clear" for ids, "same as std" for difficulties, "same as the first clear" for the last / first no-aid clear time.
+   Times keep whole seconds (rounded down). */
+function recEnc(P,algs){const ai=a=>{let i=algs.indexOf(a);if(i<0){algs.push(a);i=algs.length-1}return i};
+ const a=REC_PK.map(k=>{const v=P[k];if(v==null)return null;
+  if(REC_PT.has(k)){if((k==='l'||k==='sf')&&v===P.f)return 1;return Math.floor(Date.parse(v)/1000).toString(36)}
+  if(REC_PD.has(k)){if(k!=='std'&&v===P.std)return 1;const j=v.lastIndexOf('@');return v.slice(0,j)+'@'+ai(v.slice(j+1))}
+  if(REC_PI.has(k)&&v===P.fi)return 1;return v});
+ while(a.length&&a[a.length-1]==null)a.pop();return a}
+function recDec(a,algs){const P={},raw={};REC_PK.forEach((k,i)=>{if(a[i]!=null)raw[k]=a[i]});
+ const dd=v=>{const j=v.lastIndexOf('@');return v.slice(0,j)+'@'+algs[+v.slice(j+1)]};
+ for(const k in raw){const v=raw[k];if(REC_PT.has(k)){if(v!==1)P[k]=new Date(parseInt(v,36)*1000).toISOString()}else if(k==='std')P[k]=dd(v);else if(!REC_PD.has(k)&&!REC_PI.has(k))P[k]=v}
+ for(const k in raw){const v=raw[k];if((k==='l'||k==='sf')&&v===1)P[k]=P.f;else if(REC_PD.has(k)&&k!=='std')P[k]=v===1?P.std:dd(v);else if(REC_PI.has(k))P[k]=v===1?P.fi:v}
+ return P}
+function recCkGet(g){const c=recLsGet('rec:'+g+':ck'),S={v:REC_V,q:0,n:0,prob:{},life:{},streak:{},legacy:{},migr:null};if(!c)return S;
+ const algs=c.algs||[];S.q=c.q||0;S.n=c.n||0;S.life=c.life||{};S.streak=c.streak||{};S.legacy=c.legacy||{};S.migr=c.migr||null;for(const pid in c.prob||{})S.prob[pid]=recDec(c.prob[pid],algs);return S}
+function recCkPut(g,S){const algs=[],prob={};for(const pid in S.prob)prob[pid]=recEnc(S.prob[pid],algs);
+ return recLsPut('rec:'+g+':ck',{v:REC_V,q:S.q,n:S.n,algs,prob,life:S.life,streak:S.streak,legacy:S.legacy,migr:S.migr})}
+const recSelf=r=>r.end==='clear'&&r.hint===0&&r.undo===0&&r.rescue===0;
+/* fold one record into a summary (records are folded in q order; a record at or below S.q is already in it) */
+function recFold(S,r){if(!r||r.q<=S.q)return;S.q=r.q;S.n++;const clear=r.end==='clear',ds=recDs(r.std),self=recSelf(r);
+ const P=S.prob[r.pid]||(S.prob[r.pid]={n:0,c:0,g:0,a:0});P.n++;
+ if(clear){P.c++;if(!P.f){P.f=r.t1;P.fi=r.id;P.fd=ds}P.l=r.t1;
+  if(self&&!P.sf){P.sf=r.t1;P.si=r.id;P.sd=ds}
+  if(r.score!=null&&(P.b==null||r.score>P.b)){P.b=r.score;P.bi=r.id;P.bd=ds;P.bv=r.sv}
+  if(r.am!=null&&(P.m==null||r.am<P.m)){P.m=r.am;P.mi=r.id;P.mp=r.par}
+  if(r.mv!=null&&(P.o==null||r.mv<P.o)){P.o=r.mv;P.oi=r.id}
+  if(r.am!=null&&r.par!=null&&(P.x==null||r.par-r.am>P.x)){P.x=r.par-r.am;P.xi=r.id}}
+ else if(r.end==='giveup')P.g++;else P.a++;
+ if(ds&&!P.std){P.std=ds;P.stds=P.n===1?'play':'later';P.stdi=r.id}
+ if(r.lay&&!P.lay)P.lay=r.lay;
+ const mk=r.mode||'-',M=S.life[mk]||(S.life[mk]={n:0,c:0,g:0,a:0,self:0,best:null,ms:0,msN:0,hint:0,undo:0,rescue:0,by:{}});
+ const B=M.by[ds||'?']||(M.by[ds||'?']={n:0,c:0,g:0,a:0,self:0,best:null});
+ for(const X of[M,B]){X.n++;if(clear){X.c++;if(self)X.self++;if(r.score!=null&&(X.best==null||r.score>X.best))X.best=r.score}else if(r.end==='giveup')X.g++;else X.a++}
+ if(r.tOk&&r.ms!=null){M.ms+=r.ms;M.msN++}M.hint+=r.hint||0;M.undo+=r.undo||0;M.rescue+=r.rescue||0;
+ const K=S.streak[mk]||(S.streak[mk]={cur:0,best:0,at:null,id:null});if(clear){K.cur++;if(K.cur>K.best){K.best=K.cur;K.at=r.t1;K.id=r.id}}else K.cur=0}
+/* the full summary of game g = checkpoint + newer history (cached; kept up to date by recAppend) */
+function recState(g){if(REC.S[g])return REC.S[g];const S=recCkGet(g);for(const r of recHistGet(g).recs)recFold(S,r);return REC.S[g]=S}
+/* append one record (idempotent by id); when the history passes REC_MAX + REC_BATCH, the oldest records are folded into the checkpoint
+   first (written before the shortened history: a crash in between leaves them in both, and q keeps them from being counted twice) */
+function recAppend(g,r){const H=recHistGet(g);if(H.recs.some(x=>x.id===r.id))return true;
+ if(r.q==null||r.q<=H.last)r.q=H.last+1;H.last=r.q;H.recs.push(r);
+ if(H.recs.length>=REC_MAX+REC_BATCH){const C=recCkGet(g),old=H.recs.slice(0,H.recs.length-REC_MAX);for(const x of old)recFold(C,x);if(!recCkPut(g,C))return false;H.recs=H.recs.slice(-REC_MAX)}
+ if(!recLsPut('rec:'+g+':hist',H))return false;
+ if(REC.S[g])recFold(REC.S[g],r);return true}
+
+// ---- journal: commit a finished play ----
+/* e = {id, g, r (history record), st (old stats update), cl (cleared mark), pl (Spider play-log record), arc (Spider archive entry), del (save key to drop after)} */
+function recApply(e){
+ if(e.st){const o=Object.assign({},e.st.def,recLsGet(e.st.k)||{});if(o._r!==e.id){for(const k in e.st.inc||{})o[k]=(o[k]||0)+e.st.inc[k];
+   for(const k in e.st.max||{})o[k]=Math.max(o[k]||0,e.st.max[k]);for(const[m,k]of e.st.map||[]){o[m]=o[m]||{};o[m][k]=(o[m][k]||0)+1}o._r=e.id;if(!recLsPut(e.st.k,o))return false}}
+ if(e.cl){const c=recLsGet(e.cl.k)||{};if(!c[e.cl.sd]){c[e.cl.sd]=1;if(!recLsPut(e.cl.k,c))return false}}
+ if(e.pl){const a=recLsGet('spider:plays'),A=Array.isArray(a)?a:[];if(!A.some(x=>x.id===e.pl.id)){A.push(e.pl);while(A.length>PL_MAX)A.shift();if(!recLsPut('spider:plays',A))return false}}
+ if(e.arc){ARC.set(e.arc.h,e.arc);if(!recLsPut('spider:arc',[...ARC.values()]))return false}
+ if(!recAppend(e.g,e.r))return false;
+ if(e.del){const s=recLsGet(e.del);const sid=s&&(s.rp?s.rp.id:s.ST?s.ST.play:null);if(sid===e.id)recLsDel(e.del)}
+ return true}
+const recJGet=()=>{const j=recLsGet('rec:jnl');return Array.isArray(j)?j:[]};
+/* returns true when everything is stored; false = nothing is lost but something could not be written (the caller keeps its save) */
+function recCommit(e){if(!e||!e.id||!e.r||!e.r.id)return false;recRetry();
+ const J=recJGet();if(!J.some(x=>x.id===e.id))J.push(e);
+ if(!recLsPut('rec:jnl',J)){if(!REC.pend.some(x=>x.id===e.id))REC.pend.push(e);recWarn();return false}
+ if(!recApply(e)){recWarn();return false}
+ const J2=recJGet().filter(x=>x.id!==e.id);if(J2.length)recLsPut('rec:jnl',J2);else recLsDel('rec:jnl');
+ REC.pend=REC.pend.filter(x=>x.id!==e.id);return true}
+/* journal entries left by a crash or a full storage are applied again (idempotent) */
+function recRetry(){const J=recJGet();let left=[];for(const e of J)if(!recApply(e))left.push(e);
+ for(const e of REC.pend.slice())if(!left.some(x=>x.id===e.id)&&recApply(e))REC.pend=REC.pend.filter(x=>x.id!==e.id);
+ if(J.length){if(left.length)recLsPut('rec:jnl',left);else recLsDel('rec:jnl')}
+ return!left.length&&!REC.pend.length}
+function recWarn(){try{toast('成績を保存できませんでした（保存容量の不足など）。途中の記録は残しています')}catch(e){}}
+
+// ---- migration of the old data (once; the same result when run again) ----
+const REC_SETS={freecell:[['cleared',null]],klondike:[['cleared1',1],['cleared3',3]],pyramid:[['cleared',null]],tripeaks:[['cleared',null]]};
+const recPidCard=(g,sd,dr)=>g==='klondike'?'kl:'+dr+':'+sd:REC_GP[g]+':'+sd;
+function recProblems(g,dr){return g==='freecell'?FCPR:g==='klondike'?KLPR[dr]:g==='pyramid'?PYPR:g==='tripeaks'?TPPR:[]}
+function recEng(g){return g==='freecell'?FREECELL:g==='klondike'?KLONDIKE:g==='pyramid'?PYRAMID:TRIPEAKS}
+const recStdCard=(g,p)=>p?{s:recEng(g).level(p.n),a:REC_ALG[g]}:null;
+/* a Spider play-log record (phase 5C) as a history record: everything it has is exact; the start time and the hints shown are not known */
+function recFromPlay(x){const key=x.key||GAME.vkey({s:x.s,doe:x.doe}),std=DIFFTH.keys[key]?{s:x.alg===DIFFTH.alg&&x.star!=null?x.star:null,a:(x.alg||DIFFTH.alg)+'/?'}:{s:x.old==null?null:x.old,a:REC_ALG.spider1};
+ const max=x.par==null?null:1400+10*x.par,clear=x.end==='clear';
+ return{v:REC_V,id:x.id,pid:'sp:'+key+':'+x.ph,lay:null,g:'spider',mode:key,s:x.s,doe:x.doe,dr:null,app:x.app||null,src:'legacy-plays',
+  end:x.end,t0:null,t1:x.at,ms:x.tOk?x.ms:null,tOk:!!x.tOk,shown:x.shown==null?null:x.shown,shownBy:x.mode||null,std,par:x.par,
+  mv:x.net,ops:x.mv==null?null:x.mv,auto:null,am:x.net,ud:x.ud==null?null:x.ud,rud:x.rud==null?null:x.rud,
+  score:clear?x.score:null,max,sv:REC_SV,ach:clear&&max&&x.score!=null?Math.round(x.score/max*1e4)/1e4:null,
+  hint:x.hint==null?null:x.hint,hintShown:null,undo:x.un==null?null:x.un,rescue:x.rescue==null?null:x.rescue,ah:null,ahc:null}}
+function recMigrate(){const M=recLsGet('rec:meta')||{};if(M.mig===REC_V)return true;
+ const at=M.at||recNow(),snap=M.snap||{at,sets:{},arc:(recLsGet('spider:arc')||[]).map(a=>({h:a.h,k:a.k,t:a.t,s:a.s==null?null:a.s})),stats:{}};
+ if(!M.snap){for(const g in REC_SETS)for(const[k]of REC_SETS[g])snap.sets[g+':'+k]=Object.keys(recLsGet(g+':'+k)||{});
+  for(const k of['spider:stats','freecell:stats','klondike:stats1','klondike:stats3','pyramid:stats','tripeaks:stats']){const s=recLsGet(k);if(s)snap.stats[k]=s}
+  if(!recLsPut('rec:meta',Object.assign({},M,{at,snap})))return false}
+ for(const g of REC_GAMES){const C=recCkGet(g);C.migr=C.migr||{at,note:'legacy data taken over once'};
+  for(const k in snap.stats)if(k.startsWith(g+':')&&!C.legacy[k])C.legacy[k]=Object.assign({at},snap.stats[k]);
+  if(REC_SETS[g])for(const[k,dr]of REC_SETS[g]){const L=recProblems(g,dr)||[];for(const sd of snap.sets[g+':'+k]||[]){const pid=recPidCard(g,sd,dr),P=C.prob[pid]||(C.prob[pid]={n:0,c:0,g:0,a:0});P.L=1;
+   if(P.lsd==null){const p=L.find(x=>String(x.sd)===String(sd)),d=recStdCard(g,p);P.lsd=d?d.s+'@'+d.a:null}}}
+  if(g==='spider')for(const a of snap.arc){if(!a||!a.h||!a.k)continue;const pid='sp:'+a.k+':'+a.h,P=C.prob[pid]||(C.prob[pid]={n:0,c:0,g:0,a:0});P.L=1;
+   const t=a.t?new Date(a.t).toISOString():null;if(t&&(!P.al||t>P.al))P.al=t}
+  if(!recCkPut(g,C))return false;delete REC.S[g]}
+ const lp=new Set(M.lp||[]),H=recHistGet('spider'),have=new Set(H.recs.map(r=>r.id)),plays=recLsGet('spider:plays');
+ for(const x of Array.isArray(plays)?plays:[]){if(!x||!x.id||x.rv||lp.has(x.id)||have.has(x.id))continue;if(!recAppend('spider',recFromPlay(x)))return false;lp.add(x.id)}
+ delete REC.S.spider;
+ return recLsPut('rec:meta',{mig:REC_V,at,lp:[...lp],snap})}
+/* start-up: finish an interrupted commit, then take over the old data once */
+function recBoot(){try{recRetry()}catch(e){}try{recMigrate()}catch(e){}}
+
+// ---- read side (for the later phases and the tests) ----
+/* problem summaries of game g (pid -> summary; cleared = c > 0 or a legacy clear) */
+function recProb(g){return recState(g).prob}
+/* a fixed problem set (FreeCell, Klondike per draw, Pyramid, TriPeaks): per star of the current standard method, the number of problems,
+   of distinct cleared ones and of distinct ones cleared without any aid */
+function recSetStatus(g,dr){const P=recProb(g),out={alg:REC_ALG[g],stars:[1,2,3,4,5].map(s=>({s,n:0,clear:0,self:0}))};
+ for(const p of recProblems(g,dr)||[]){const s=recEng(g).level(p.n),x=out.stars[s-1],e=P[recPidCard(g,p.sd,dr)];x.n++;if(e&&(e.c>0||e.L))x.clear++;if(e&&e.sf)x.self++}return out}
+/* the stored history of game g (newest REC_MAX records, oldest first) */
+const recHist=g=>recHistGet(g).recs;
 // games/spider/solver.js - solver: normalised keys, sGen/sApp, srch (1/0/-1), provenBack (lines moved verbatim from the former app.js)
 let pathN=new Set(),HR=null,SK=[];
 const resOf=(a,n,b)=>{if(!HR||HR.k!==key(S))return-2;const x=HR.r.find(y=>y.m[0]==a&&y.m[2]==n&&y.m[1]==b);return x?x.r:-2};
@@ -1616,9 +1796,9 @@ function stkStatus(){const lg=stkLog(),f=x=>Math.round(x/100)/10;
 // ui/controls.js - buttons: deal, undo, hint, rewind, give up, selects, resize (lines moved verbatim from the former app.js)
 $('dl').onclick=()=>{if(GAME.canDeal()){dealFx=1;act(GAME.deal)}else toast(S.k.length<10?'山札がありません':'空列があるため配れません')};
 $('un').onclick=()=>{if(!H.length)return toast('これ以上戻せません');S=JSON.parse(H.pop());ST.un++;if(ST.v===5)ST.ud=(ST.ud||0)+1;sel=hint=null;render();save()};
-$('ht').onclick=async()=>{if(busy)return;ST.hn++;const i=path.get(key(S));if(i!==undefined){hint={m:sol[i]};sel=null;render();save();return toast('青枠が次の正着です（確認済み）')}
+$('ht').onclick=async()=>{if(busy)return;ST.hn++;const i=path.get(key(S));if(i!==undefined){hint={m:sol[i]};if(ST.hs!=null)ST.hs++;sel=null;render();save();return toast('青枠が次の正着です（確認済み）')}
  busy=1;toast('探索中…（最大3秒）');const cur=S;let res;try{res=await hintEval(cur,3000)}finally{busy=0;S=cur}const ok=res.filter(x=>x.r==1).map(x=>x.m),un=res.filter(x=>x.r<0).length;
- sel=null;save();HR={k:key(S),r:res};const rd=res.filter(x=>x.r==0).length;hint=ok.length?{m:ok[0]}:null;render();
+ sel=null;HR={k:key(S),r:res};const rd=res.filter(x=>x.r==0).length;hint=ok.length?{m:ok[0]}:null;if(hint&&ST.hs!=null)ST.hs++;save();render();
  toast(ok.length?`正着確認 ${ok.length}手（緑）／不正解確定 ${rd}手（赤）／未判定 ${un}手（灰）。カードを選ぶと移動先の枠色で判定を確認できます`:`時間内に正着を確認できませんでした（不正解確定 ${rd}手／未判定 ${un}手）`)};
 $('bk').onclick=async()=>{if(busy)return;if(path.has(key(S)))return toast('すでに既知の正着局面です');
  busy=1;toast('探索中…（最大10秒）');const cur=S,Hs=H.slice();let r;try{r=await GAME.provenBack(Hs,cur,10000)}finally{busy=0}
@@ -1627,13 +1807,13 @@ $('bk').onclick=async()=>{if(busy)return;if(path.has(key(S)))return toast('す�
  const head=r.cur==0?'手詰まりです（完全探索で不可能と証明）。':'現在の局面は未判定です（時間内に証明できませんでした）。';
  if(r.idx>=0)return modal(head+'<br>'+(Hs.length-r.idx)+'手前の局面（勝ちを確認済み）まで戻します。'+(r.skipped?'未判定'+r.skipped+'局面は飛ばしました。':''),[['戻す',()=>{S=JSON.parse(Hs[r.idx]);if(ST.v===5)ST.rud=(ST.rud||0)+Hs.length-r.idx;H.length=r.idx;ST.rs++;sel=hint=null;render();save()}],['やめる']]);
  modal(head+'<br>探索では戻り先を確認できませんでした。既知の正着局面まで戻します。',[['戻す',()=>{while(H.length&&!path.has(key(S))){S=JSON.parse(H.pop());if(ST.v===5)ST.rud=(ST.rud||0)+1}ST.rs++;sel=hint=null;render();save()}],['やめる']])};
-$('gv').onclick=()=>VF?vfGiveUp():modal('ギブアップしますか？（スコア0）',[['ギブアップ',()=>{if(ST.pl&&!ST.fin){stat(s=>s.g++);plRecord('giveup')}cfg.i=(cfg.i+1)%PR[GAME.vkey(cfg)].length;$('pi').selectedIndex=cfg.i;start()}],['続ける']],'warn');
+$('gv').onclick=()=>VF?vfGiveUp():modal('ギブアップしますか？（スコア0）',[['ギブアップ',()=>{if(ST.pl&&!ST.fin)spCommit('giveup');cfg.i=(cfg.i+1)%PR[GAME.vkey(cfg)].length;$('pi').selectedIndex=cfg.i;start()}],['続ける']],'warn');
 [['ru','doe'],['pi','i']].forEach(([id,k])=>$(id).onchange=async e=>{cfg[k]=k=='i'?e.target.selectedIndex:+e.target.value;if(k!='i'){cfg.i=0;await ensure()}start()});
 addEventListener('resize',()=>{if(VIEW==='spider')render()});
 // core/70_views.js - screens: root (game selection) and one view per game.
 // History: entering a game pushes {sp:2}; the system Back returns to the root; Back at the root asks to exit (handled in 99_boot.js).
 const VIEWS={root:'v-root',spider:'app',freecell:'fc',klondike:'kl',pyramid:'py',tripeaks:'tp'};let popIgnore=0;
-function showView(v){abortDrags();plTick();if(VF&&v!=='spider')vfLeave();VIEW=v;plTick();for(const k in VIEWS){const e=$(VIEWS[k]);if(e)e.hidden=(k!==v)}if(v==='root'){if(ClearFx.active||clearing||Result.open){ClearFx.stop();clearing=0;Result.hide();$('md').style.display='none'}renderRoot()}}
+function showView(v){abortDrags();plTick();rpTick();if(VF&&v!=='spider')vfLeave();VIEW=v;plTick();rpTick();for(const k in VIEWS){const e=$(VIEWS[k]);if(e)e.hidden=(k!==v)}if(v==='root'){if(ClearFx.active||clearing||Result.open){ClearFx.stop();clearing=0;Result.hide();$('md').style.display='none'}renderRoot()}}
 /* the game name gets a ※ when that game has an interrupted game (pending() = at least one move made and not finished); a game opened but never played is NOT interrupted */
 function renderRoot(){for(const g in GAMES){const G=GAMES[g],p=!!(G.pending&&G.pending()),n=$('gn-'+g),sm=$('gs-'+g);
  if(n)n.textContent=G.name+(p?'※':'');if(sm){sm.textContent=p?'※ 途中のゲームがあります':(G.summary?G.summary():'');sm.classList.toggle('pd',p)}}}
@@ -1659,7 +1839,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-12-01 #1d84eb';
+const APP_VER='2026-12-01 #beec7f';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
@@ -1789,9 +1969,11 @@ const plR=(x,d=4)=>x==null||!isFinite(x)?null:Math.round(x*10**d)/10**d;
 /* the new star of a problem from its stored rating (2 and 4 suits), whatever star system is shown; null when not rated */
 function plNewStar(p,key){return DIFFTH.keys[key]&&p&&p.ev&&p.ev.v===DIFFTH.alg?stkStarOf(p.ev.prog,key):null}
 /* write the record of the game on the board. end: 'clear' | 'giveup' | 'abandon' */
-function plRecord(end){if(VF||!S||!ST||ST.rid||!curP)return null;plTick();
+/* plBuild: the play-log record of the game on the board (not written); its id is the play id (Phase 2A). plRecord writes it (kept for the tests) */
+function plRecord(end){const r=plBuild(end);if(!r)return null;ST.rid=r.id;const a=plAll();if(!a.some(x=>x.id===r.id)){a.push(r);plPut(a)}return r}
+function plBuild(end){if(VF||!S||!ST||ST.rid||!curP)return null;plTick();
  const key=GAME.vkey(cfg),p=curP,ev=p.ev||null,clear=end==='clear';
- const r={id:'g'+Date.now().toString(36)+Math.floor(Math.random()*1296).toString(36),at:new Date().toISOString(),end,
+ const r={id:ST.play||'g'+Date.now().toString(36)+Math.floor(Math.random()*1296).toString(36),rv:1,at:new Date().toISOString(),end,
   s:cfg.s,doe:cfg.doe,key,ph:hOf(p),sd:p.sd==null?null:p.sd,src:p.sd==null?'bundled':'gen',
   alg:ev?ev.v:null,prog:ev?ev.prog:null,se:ev?ev.se:null,games:ev?ev.n:null,th:DIFFTH.keys[key]?DIFFTH.alg:null,
   star:plNewStar(p,key),old:p.lv||null,e:p.e==null?null:p.e,shown:spStar(p,key)||null,mode:useNew(key)?'new':'old',
@@ -1799,7 +1981,21 @@ function plRecord(end){if(VF||!S||!ST||ST.rid||!curP)return null;plTick();
   clear,ms:ST.v===5?Math.round(ST.ms||0):null,idle:ST.v===5?Math.round(ST.idle||0):null,tOk:ST.v===5,
   mv:ST.v===5?ST.mv||0:null,net:S.m,ud:ST.v===5?ST.ud||0:null,rud:ST.v===5?ST.rud||0:null,un:ST.un||0,hint:ST.hn||0,rescue:ST.rs||0,
   done:S.d,reach:vfProg(S),score:clear?scoreOf():null,rating:null,app:APP_VER};
- ST.rid=r.id;const a=plAll();a.push(r);plPut(a);return r}
+ return r}
+/* Spider's commit: old stats, play log, archive (clear) and the shared play record, through the journal. Returns the play-log record. */
+function spCommit(end){if(VF||!S||!ST||ST.rid||!curP)return null;const key=GAME.vkey(cfg),p=curP,pl=plBuild(end);if(!pl)return null;
+ const r=Object.assign(recFromPlay(pl),{src:'new',t0:ST.t0||null,hintShown:ST.hs==null?null:ST.hs,lay:recHash64(p.d),std:recStdSpider(p,key)});
+ {const P=recState('spider').prob[r.pid];if(P&&P.lay&&P.lay!==r.lay)r.pid+='~'+r.lay}   /* the 32-bit id collides with another layout: keep them apart */
+ const e={id:r.id,g:'spider',r,pl,del:'spider:save'};
+ if(end==='clear'){e.st=recStClear('spider:stats',r,{def:{sp:{},sw:{}},map:[['sw',cfg.s]]});e.arc={h:hOf(p),s:p.sd||null,k:key,t:Date.now()}}else if(end==='giveup')e.st=recStGive('spider:stats',{sp:{},sw:{}});
+ ST.rid=pl.id;const ok=recCommit(e);if(end==='clear'){ST.recOk=ok?1:0;if(ok)arcAdd(p,key)}return pl}
+/* a saved Spider game that is replaced without being loaded (another suit count, or a star chosen before the saved game was opened) */
+function spAbandonSaved(v){if(!v||!v.S||!v.ST||!v.ST.pl||v.S.d>=8||(S&&ST&&ST.play&&v.ST.play===ST.play))return;const key=GAME.vkey(v.cfg),p=(PR[key]||[]).find(x=>hOf(x)===v.ph)||null,T=v.ST;
+ const par=p?p.m.length:null,std=p?recStdSpider(p,key):null,id=T.play||recId('spider');
+ const r={v:REC_V,id,pid:'sp:'+key+':'+v.ph,lay:p?recHash64(p.d):null,g:'spider',mode:key,s:v.cfg.s,doe:v.cfg.doe,dr:null,app:APP_VER,src:'new',end:'abandon',t0:T.t0||null,t1:recNow(),
+  ms:T.v===5?Math.round(T.ms||0):null,tOk:T.v===5&&!T.late,shown:p?spStar(p,key)||null:null,shownBy:useNew(key)?'new':'old',std,par,mv:v.S.m,ops:T.v===5?T.mv||0:null,auto:null,am:v.S.m,
+  ud:T.v===5?T.ud||0:null,rud:T.v===5?T.rud||0:null,score:null,max:par==null?null:1400+10*par,sv:REC_SV,ach:null,hint:T.hn|0,hintShown:T.hs==null?null:T.hs,undo:T.un|0,rescue:T.rs|0,ah:null,ahc:null};
+ recCommit({id,g:'spider',r})}   /* the save itself is replaced by the new game's save right after */
 function plRate(id,v){const a=plAll(),r=a.find(x=>x.id===id);if(!r)return false;r.rating=v;r.ratedAt=new Date().toISOString();plPut(a);return true}
 /* the optional rating on the clear screen: tap a number (tap again to change); leaving without one is fine */
 const plRateHtml=()=>'<p class="plr"><small>難しさの評価（任意）</small><span>'+VF_RATE.map((t,i)=>'<button class="plrb" data-v="'+(i+1)+'">'+(i+1)+'<small>'+t+'</small></button>').join('')+'</span></p>';
@@ -2130,7 +2326,7 @@ const FCPR=[{"sd":42,"d":[10,27,29,4,25,45,20,49,23,12,56,28,40,36,38,53,5,35,11
 const FCUI = (() => {
   const F = FREECELL, SYM = ['♠', '♥', '♦', '♣'], RKL = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
   const L = LS.game('freecell');
-  let lastF = null, autoTimers = [], pendingWin = false, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, lastTap = null, st = null, H = [], mv = 0, pi = 0, pl = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0, G = { sw: 40, ch: 56, step: 22, top: 70 };
+  let recOk = 0, lastF = null, autoTimers = [], pendingWin = false, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, lastTap = null, st = null, H = [], mv = 0, pi = 0, pl = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0, G = { sw: 40, ch: 56, step: 22, top: 70 };
   const board = () => $('fc-board');
   const stats = () => Object.assign({ p: 0, w: 0, g: 0, best: 0, tot: 0, ach: 0, hn: 0, un: 0, rs: 0, dl: 0 }, L.get('stats') || {});
   const cleared = () => L.get('cleared') || {};
@@ -2141,13 +2337,29 @@ const FCUI = (() => {
     sdl.innerHTML = FCPR.map((p, i) => '<option>問題' + (i + 1) + ' ★' + F.level(p.n) + (cl[p.sd] ? ' ✓' : '') + '</option>').join('');
     sdl.selectedIndex = pi;
   }
+  // a won game is never saved: its record is committed first (winRecord) and the save is dropped only when that succeeded (Phase 2A)
   function save() {
     if (!st) return;
-    if (st.won()) L.del('save'); else L.set('save', { sd: FCPR[pi].sd, s: st.snapshot(), H, mv, pl, sc });
+    if (st.won()) { if (recOk) L.del('save'); return; }
+    L.set('save', { sd: FCPR[pi].sd, s: st.snapshot(), H, mv, pl, sc, rp: rpSave(RP.freecell) });
   }
+  // ---- play records (core/50_record.js): one per finished play; a play = one problem from its start (rp.id kept in the save) ----
+  function recOf(end, o) {
+    const p = FCPR.find(x => x.sd === o.sd), par = p ? p.m.length : null, std = recStdCard('freecell', p);
+    return recCard({ g: 'freecell', pid: recPidCard('freecell', o.sd), end, par, mv: o.mv, score: end === 'clear' && p ? F.score(par, o.mv, o.sc) : null, aids: o.sc, rp: o.rp, std, shown: std ? std.s : null });
+  }
+  function commit(end, o) {
+    const r = recOf(end, o), e = { id: r.id, g: 'freecell', r, del: 'freecell:save' };
+    if (end === 'clear') { e.st = recStClear('freecell:stats', r); e.cl = { k: 'freecell:cleared', sd: o.sd }; } else if (end === 'giveup') e.st = recStGive('freecell:stats');
+    const ok = recCommit(e); if (o.rp) o.rp.done = true; return ok;
+  }
+  // a problem left after at least one move (another problem started) is recorded as abandoned; a saved game that is replaced without being loaded too
+  function abandonCur() { if (st && pl && !st.won() && RP.freecell && !RP.freecell.done) commit('abandon', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell }); }
+  function abandonSaved() { const v = L.get('save'); if (v && v.mv > 0 && !(v.rp && RP.freecell && v.rp.id === RP.freecell.id)) commit('abandon', { sd: v.sd, mv: v.mv, sc: v.sc || {}, rp: v.rp || recLatePlay('freecell', v.mv, false) }); }
   function load(i) {
-    cancelAuto();
-    pi = i; st = F.fromProblem(FCPR[i]); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; sel = null; hintMv = null; dg = null;
+    cancelAuto(); abandonCur();
+    pi = i; st = F.fromProblem(FCPR[i]); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; recOk = 0; sel = null; hintMv = null; dg = null;
+    rpSet('freecell', recNewPlay('freecell', autoHome()));
     fillSelect(); save(); render();
   }
   function restore() {
@@ -2156,7 +2368,7 @@ const FCUI = (() => {
       const idx = sv ? FCPR.findIndex(p => p.sd === sv.sd) : -1;          // found by seed, so a changed problem list never mismatches a saved board
       if (idx >= 0 && typeof sv.s === 'string') {
         const s = F.State.fromSnapshot(sv.s);
-        if (!F.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) { pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; fillSelect(); return; }
+        if (!F.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) { pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; recOk = 0; rpSet('freecell', sv.rp || recLatePlay('freecell', mv, false)); fillSelect(); return; }
       }
     } catch (e) { }
     L.del('save');
@@ -2271,9 +2483,12 @@ const FCUI = (() => {
   function tryMove(m, mode) {
     cancelAuto();
     if (!F.legal(st, m)) return false;
-    H.push({ s: st.snapshot(), mv }); sel = null; hintMv = null;
-    F.apply(st, m); mv++; if (!pl) { pl = 1; const s = stats(); s.p++; L.set('stats', s); }
+    const rp = RP.freecell;
+    H.push({ s: st.snapshot(), mv, am: rp ? rp.am : null }); sel = null; hintMv = null;
+    F.apply(st, m); mv++; if (!pl) { pl = 1; recCountPlay('freecell:stats', rp && rp.id); }
     const s0 = st.snapshot(), steps = autoHome() ? runAuto() : [];
+    if (rp) { if (rp.ops != null) rp.ops++; if (rp.am != null) rp.am += 1 + steps.length; if (rp.ah != null && rp.ah !== (autoHome() ? 1 : 0)) rp.ahc = true; rpTouch('freecell'); }
+    if (st.won()) winRecord();                                     // recorded before any animation (Phase 2A)
     save();
     if (steps.length) toast('自動でホームへ ' + steps.length + '枚');
     const sync = mode === true, drag = mode === 'drag';
@@ -2291,11 +2506,15 @@ const FCUI = (() => {
     els.forEach(e => e.classList.add('ld'));
     if (m[2] === 'F') { const s = B.querySelector('.fc-slot[data-k="F"][data-i="' + m[3] + '"]'); if (s) s.classList.add('got'); }
   }
+  // the win is stored at the moment it happens (stats, cleared mark and play record through one journal); the animation only shows it
+  function winRecord() {
+    if (recOk || !RP.freecell || RP.freecell.done) return;
+    recOk = commit('clear', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell }) ? 1 : 0;
+    fillSelect();
+  }
   function win() {
     if (fin) return; fin = 1; pendingWin = false;
-    const par = FCPR[pi].m.length, score = F.score(par, mv, sc), mx = F.scoreMax(par);
-    const s = stats(); s.w++; s.best = Math.max(s.best, score); s.tot += score; s.ach += score / mx; s.hn += sc.hn; s.un += sc.un; s.rs += sc.rs; s.dl += mv - par; L.set('stats', s);
-    const cl = cleared(); cl[FCPR[pi].sd] = 1; L.set('cleared', cl); fillSelect();
+    const par = FCPR[pi].m.length, score = F.score(par, mv, sc);
     const stay = pi, ms = fxOn() ? WIN_MS : 0;
     if (ms) { board().classList.add('fc-win'); setTimeout(() => { const b = board(); if (b) b.classList.remove('fc-win'); }, ms + 300); }
     setTimeout(() => {
@@ -2407,7 +2626,7 @@ const FCUI = (() => {
     busy = 1; toast('探索中…'); const snap = st.snapshot();
     let r; try { r = await F.solveAsync(st.copy(), { nodeLimit: 60000, ms: 3000 }); } finally { busy = 0; }
     if (!st || st.snapshot() !== snap) return;
-    if (r.status === 1 && r.path.length && F.verify(st, r.path)) { hintMv = r.path[0]; sel = null; render(); toast('青枠が次の一手です（勝ち筋確認済み）'); }
+    if (r.status === 1 && r.path.length && F.verify(st, r.path)) { hintMv = r.path[0]; sel = null; if (RP.freecell && RP.freecell.hs != null) RP.freecell.hs++; save(); render(); toast('青枠が次の一手です（勝ち筋確認済み）'); }
     else if (r.status === 0) modal('手詰まりです<br><small>すべての局面を調べて、勝てないと証明されました</small>', [['アンドゥする', undo], ['閉じる']],'warn');
     else toast('時間内に見つかりませんでした（未判定）');
   }
@@ -2425,17 +2644,17 @@ const FCUI = (() => {
     const head = r.cur === 0 ? '手詰まりです（すべての局面を調べて、勝てないと証明されました）。' : '現在の局面は未判定です（時間内に勝てるかどうか証明できませんでした）。';
     if (r.idx < 0) { toast(head); return; }
     modal(head + '<br>' + (Hs.length - r.idx) + '手前の局面（勝ちを確認済み）まで戻します。',
-      [['戻す', () => { const h = Hs[r.idx]; st = F.State.fromSnapshot(h.s); mv = h.mv; H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
+      [['戻す', () => { const h = Hs[r.idx], rp = RP.freecell; st = F.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.rud != null) rp.rud += Hs.length - r.idx; } H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
   }
   function undo() {
     cancelAuto();
     if (busy || !H.length) return;
-    const h = H.pop(); st = F.State.fromSnapshot(h.s); mv = h.mv; sc.un++; sel = null; hintMv = null; render(true); save();
+    const h = H.pop(), rp = RP.freecell; st = F.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.ud != null) rp.ud++; } sc.un++; sel = null; hintMv = null; render(true); save();
   }
   function giveUp() {
     cancelAuto();
     if (!st || busy) return;
-    modal('あきらめて次の問題へ進みますか？', [['進む', () => { const s = stats(); if (pl && !st.won()) s.g++; L.set('stats', s); load((pi + 1) % FCPR.length); }], ['やめる']],'warn');
+    modal('あきらめて次の問題へ進みますか？', [['進む', () => { if (pl && !st.won() && RP.freecell && !RP.freecell.done) commit('giveup', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell }); load((pi + 1) % FCPR.length); }], ['やめる']],'warn');
   }
   function showStats() {
     const s = stats(), n = Object.keys(cleared()).length, w = s.w;
@@ -2470,9 +2689,9 @@ const FCUI = (() => {
     summary: () => 'クリア ' + Object.keys(cleared()).length + '/' + FCPR.length,
     stats: showStats,
     levels: () => levelsOf(FCPR.map(p => F.level(p.n)), FCPR.map(p => !!cleared()[p.sd])),
-    enterLevel(lv) { showView('freecell'); booted = 1; cancelAuto(); load(pickLevel(FCPR.map(p => F.level(p.n)), FCPR.map(p => !!cleared()[p.sd]), lv)); render(); }
+    enterLevel(lv) { showView('freecell'); if (!booted) abandonSaved(); booted = 1; cancelAuto(); load(pickLevel(FCPR.map(p => F.level(p.n)), FCPR.map(p => !!cleared()[p.sd]), lv)); render(); }
   };
-  return { get state() { return st; }, render, tryMove, tap, targets, hint, undo, back, load, cancelDrag: onCancel, get dragging() { return !!dg; }, get sel() { return sel; }, get mv() { return mv; }, get sc() { return sc; }, get auto() { return autoHome(); } };
+  return { get state() { return st; }, get rp() { return RP.freecell; }, get recOk() { return recOk; }, render, tryMove, tap, targets, hint, undo, back, load, cancelDrag: onCancel, get dragging() { return !!dg; }, get sel() { return sel; }, get mv() { return mv; }, get sc() { return sc; }, get auto() { return autoHome(); } };
 })();
 // games/klondike/engine.js - Klondike rules / solver / replay verification. Self-contained (one namespace object), loadable by Node tests.
 // Rules: 52 cards, 7 columns (column i gets i+1 cards, only the last face up), stock 24, waste, 4 foundations (A->K by suit).
@@ -2763,7 +2982,7 @@ const KLPR={"1":[{"sd":35,"d":[5,13,18,20,19,7,12,57,26,45,35,24,60,11,41,37,59,
 const KLUI = (() => {
   const K = KLONDIKE, L = LS.game('klondike');
   let dr = 1, st = null, H = [], mv = 0, pi = 0, pl = 0, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0;
-  let lastTap = null, lastF = null, autoTimers = [], pendingWin = false, G = { sw: 40, ch: 56 };
+  let recOk = 0, lastTap = null, lastF = null, autoTimers = [], pendingWin = false, G = { sw: 40, ch: 56 };
   const board = () => $('kl-board'), P = () => KLPR[dr];
   const stats = () => Object.assign({ p: 0, w: 0, g: 0, best: 0, tot: 0, ach: 0, hn: 0, un: 0, rs: 0, dl: 0 }, L.get('stats' + dr) || {});
   const cleared = d => L.get('cleared' + (d || dr)) || {};
@@ -2776,10 +2995,24 @@ const KLUI = (() => {
     $('kl-pi').innerHTML = P().map((p, i) => '<option>問題' + (i + 1) + ' ★' + K.level(p.n) + (cl[p.sd] ? ' ✓' : '') + '</option>').join('');
     $('kl-pi').selectedIndex = pi;
   }
-  function save() { if (!st) return; if (st.won()) L.del('save'); else L.set('save', { dr, sd: P()[pi].sd, s: st.snapshot(), H, mv, pl, sc }); }
+  // a won game is never saved: its record is committed first (winRecord) and the save is dropped only when that succeeded (Phase 2A)
+  function save() { if (!st) return; if (st.won()) { if (recOk) L.del('save'); return; } L.set('save', { dr, sd: P()[pi].sd, s: st.snapshot(), H, mv, pl, sc, rp: rpSave(RP.klondike) }); }
+  // ---- play records (core/50_record.js); the draw count is the mode ----
+  function recOf(end, o) {
+    const p = KLPR[o.dr].find(x => x.sd === o.sd), par = p ? p.m.length : null, std = recStdCard('klondike', p);
+    return recCard({ g: 'klondike', pid: recPidCard('klondike', o.sd, o.dr), mode: 'd' + o.dr, dr: o.dr, end, par, mv: o.mv, score: end === 'clear' && p ? K.score(par, o.mv, o.sc) : null, aids: o.sc, rp: o.rp, std, shown: std ? std.s : null });
+  }
+  function commit(end, o) {
+    const r = recOf(end, o), e = { id: r.id, g: 'klondike', r, del: 'klondike:save' };
+    if (end === 'clear') { e.st = recStClear('klondike:stats' + o.dr, r); e.cl = { k: 'klondike:cleared' + o.dr, sd: o.sd }; } else if (end === 'giveup') e.st = recStGive('klondike:stats' + o.dr);
+    const ok = recCommit(e); if (o.rp) o.rp.done = true; return ok;
+  }
+  function abandonCur() { const rp = RP.klondike; if (st && pl && !st.won() && rp && !rp.done) commit('abandon', { dr: rp.kdr || dr, sd: rp.ksd != null ? rp.ksd : P()[pi].sd, mv, sc, rp }); }   // the play's own draw count and seed (dr may already be switched)
+  function abandonSaved() { const v = L.get('save'); if (v && v.mv > 0 && (v.dr === 1 || v.dr === 3) && !(v.rp && RP.klondike && v.rp.id === RP.klondike.id)) commit('abandon', { dr: v.dr, sd: v.sd, mv: v.mv, sc: v.sc || {}, rp: v.rp || recLatePlay('klondike', v.mv, false) }); }
   function load(i) {
-    cancelAuto();
-    pi = i; st = K.fromProblem(P()[i], dr); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; sel = null; hintMv = null; dg = null;
+    cancelAuto(); abandonCur();
+    pi = i; st = K.fromProblem(P()[i], dr); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; recOk = 0; sel = null; hintMv = null; dg = null;
+    rpSet('klondike', Object.assign(recNewPlay('klondike', autoHome()), { kdr: dr, ksd: P()[i].sd }));
     fillSelect(); save(); render();
   }
   const firstUncleared = () => { const cl = cleared(), f = P().findIndex(p => !cl[p.sd]); return f >= 0 ? f : 0; };
@@ -2789,7 +3022,7 @@ const KLUI = (() => {
       if (sv && sv.dr === dr && typeof sv.s === 'string') {
         const idx = P().findIndex(p => p.sd === sv.sd), s = K.State.fromSnapshot(sv.s);   // found by seed: a changed problem list never mismatches a saved board
         if (idx >= 0 && s.draw === dr && !K.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) {
-          pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; sel = null; hintMv = null; fillSelect(); return;
+          pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; recOk = 0; sel = null; hintMv = null; rpSet('klondike', Object.assign(sv.rp || recLatePlay('klondike', mv, false), { kdr: dr, ksd: sv.sd })); fillSelect(); return;
         }
       }
     } catch (e) { }
@@ -2900,9 +3133,12 @@ const KLUI = (() => {
   function tryMove(m, mode) {                                        // mode: undefined = animated, 'drag' = dropped card does not slide, true = synchronous
     cancelAuto();
     if (!K.legal(st, m)) return false;
-    H.push({ s: st.snapshot(), mv }); sel = null; hintMv = null;
-    K.apply(st, m); mv++; if (!pl) { pl = 1; const s = stats(); s.p++; L.set('stats' + dr, s); }
+    const rp = RP.klondike;
+    H.push({ s: st.snapshot(), mv, am: rp ? rp.am : null }); sel = null; hintMv = null;
+    K.apply(st, m); mv++; if (!pl) { pl = 1; recCountPlay('klondike:stats' + dr, rp && rp.id); }
     const s0 = st.snapshot(), steps = autoHome() ? runAuto() : [];
+    if (rp) { if (rp.ops != null) rp.ops++; if (rp.am != null) rp.am += 1 + steps.length; if (rp.ah != null && rp.ah !== (autoHome() ? 1 : 0)) rp.ahc = true; rpTouch('klondike'); }
+    if (st.won()) winRecord();                                     // recorded before any animation (Phase 2A)
     save();
     if (steps.length > 1 || (steps.length && !st.won())) toast('自動でホームへ ' + steps.length + '枚');
     const sync = mode === true, drag = mode === 'drag';
@@ -2920,11 +3156,14 @@ const KLUI = (() => {
     els.forEach(e => e.classList.add('ld'));
     if (m[2] === 'F') { const s = B.querySelector('.fc-slot[data-k="F"][data-i="' + m[3] + '"]'); if (s) s.classList.add('got'); }
   }
+  function winRecord() {
+    if (recOk || !RP.klondike || RP.klondike.done) return;
+    recOk = commit('clear', { dr, sd: P()[pi].sd, mv, sc, rp: RP.klondike }) ? 1 : 0;
+    fillSelect();
+  }
   function win() {
     if (fin) return; fin = 1; pendingWin = false;
-    const par = P()[pi].m.length, score = K.score(par, mv, sc), mx = K.scoreMax(par);
-    const s = stats(); s.w++; s.best = Math.max(s.best, score); s.tot += score; s.ach += score / mx; s.hn += sc.hn; s.un += sc.un; s.rs += sc.rs; s.dl += mv - par; L.set('stats' + dr, s);
-    const cl = cleared(); cl[P()[pi].sd] = 1; L.set('cleared' + dr, cl); fillSelect();
+    const par = P()[pi].m.length, score = K.score(par, mv, sc);
     const stay = pi, sd = dr, ms = fxOn() ? WIN_MS : 0;
     if (ms) { board().classList.add('fc-win'); setTimeout(() => { const b = board(); if (b) b.classList.remove('fc-win'); }, ms + 300); }
     setTimeout(() => {
@@ -3020,7 +3259,7 @@ const KLUI = (() => {
     const snap = st.snapshot(); let r;
     try { r = await K.solveAsync(st.copy(), { nodeLimit: 60000, ms: 3000 }); } finally { busy = 0; }
     if (!st || st.snapshot() !== snap) return;
-    if (r.status === 1 && r.path.length && K.verify(st, r.path)) { hintMv = r.path[0]; sel = null; render(); toast(hintMv[0] === 'D' ? '山札をめくるのが次の一手です（勝ち筋確認済み）' : '青枠が次の一手です（勝ち筋確認済み）'); }
+    if (r.status === 1 && r.path.length && K.verify(st, r.path)) { hintMv = r.path[0]; sel = null; if (RP.klondike && RP.klondike.hs != null) RP.klondike.hs++; save(); render(); toast(hintMv[0] === 'D' ? '山札をめくるのが次の一手です（勝ち筋確認済み）' : '青枠が次の一手です（勝ち筋確認済み）'); }
     else if (r.status === 0) modal('手詰まりです<br><small>すべての局面を調べて、勝てないと証明されました</small>', [['アンドゥする', undo], ['閉じる']],'warn');
     else toast('時間内に見つかりませんでした（未判定）');
   }
@@ -3036,17 +3275,17 @@ const KLUI = (() => {
     const head = r.cur === 0 ? '手詰まりです（すべての局面を調べて、勝てないと証明されました）。' : '現在の局面は未判定です（時間内に勝てるかどうか証明できませんでした）。';
     if (r.idx < 0) { toast(head); return; }
     modal(head + '<br>' + (Hs.length - r.idx) + '手前の局面（勝ちを確認済み）まで戻します。',
-      [['戻す', () => { const h = Hs[r.idx]; st = K.State.fromSnapshot(h.s); mv = h.mv; H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
+      [['戻す', () => { const h = Hs[r.idx], rp = RP.klondike; st = K.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.rud != null) rp.rud += Hs.length - r.idx; } H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
   }
   function undo() {
     cancelAuto();
     if (busy || !H.length) return;
-    const h = H.pop(); st = K.State.fromSnapshot(h.s); mv = h.mv; sc.un++; sel = null; hintMv = null; render(true); save();
+    const h = H.pop(), rp = RP.klondike; st = K.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.ud != null) rp.ud++; } sc.un++; sel = null; hintMv = null; render(true); save();
   }
   function giveUp() {
     cancelAuto();
     if (!st || busy) return;
-    modal('あきらめて次の問題へ進みますか？', [['進む', () => { const s = stats(); if (pl && !st.won()) s.g++; L.set('stats' + dr, s); load((pi + 1) % P().length); }], ['やめる']],'warn');
+    modal('あきらめて次の問題へ進みますか？', [['進む', () => { if (pl && !st.won() && RP.klondike && !RP.klondike.done) commit('giveup', { dr, sd: P()[pi].sd, mv, sc, rp: RP.klondike }); load((pi + 1) % P().length); }], ['やめる']],'warn');
   }
   function showStats() {
     const s = stats(), n = Object.keys(cleared()).length, w = s.w;
@@ -3067,7 +3306,7 @@ const KLUI = (() => {
     };
     const p = savedGame();
     if (p && p.dr !== rootDr) {
-      modal('途中の' + p.dr + '枚めくりのゲームがあります。<br>破棄して' + rootDr + '枚めくりを新しく始めますか？', [['破棄して始める', () => go(1)],
+      modal('途中の' + p.dr + '枚めくりのゲームがあります。<br>破棄して' + rootDr + '枚めくりを新しく始めますか？', [['破棄して始める', () => { if (st && dr === p.dr) abandonCur(); else abandonSaved(); if (RP.klondike) RP.klondike.done = true; go(1); }],
         ['やめる', () => { popIgnore = 1; setTimeout(() => { popIgnore = 0; }, 800); try { history.back(); } catch (e) { popIgnore = 0; } }]],'warn');
       return;
     }
@@ -3094,13 +3333,13 @@ const KLUI = (() => {
     title: () => rootDr + '枚めくり',
     resumeTitle: () => { const v = savedGame(); return v ? v.dr + '枚めくり' : ''; },
     prepResume: () => { const v = savedGame(); if (v) setRootDraw(v.dr); },
-    enterLevel(lv) { showView('klondike'); cancelAuto(); booted = 1; dr = rootDr; load(pickLevel(lvls(), clr(), lv)); render(); },
+    enterLevel(lv) { showView('klondike'); cancelAuto(); if (st && dr !== rootDr) abandonCur(); if (!booted || dr !== rootDr) abandonSaved(); if (RP.klondike && st && dr !== rootDr) RP.klondike.done = true; booted = 1; dr = rootDr; load(pickLevel(lvls(), clr(), lv)); render(); },
     name: 'クロンダイク', enter,
     inProgress: () => !!st && mv > 0 && !st.won(),
     pending: () => !!savedGame(),
     summary: () => 'クリア 1枚 ' + Object.keys(cleared(1)).length + '/' + KLPR[1].length + '・3枚 ' + Object.keys(cleared(3)).length + '/' + KLPR[3].length
   };
-  return { get state() { return st; }, get draw() { return dr; }, render, tryMove, tap, targets, hint, undo, back, load, cancelDrag: onCancel, get dragging() { return !!dg; }, get sel() { return sel; }, get mv() { return mv; }, get sc() { return sc; }, get auto() { return autoHome(); }, get hintMv() { return hintMv; } };
+  return { get state() { return st; }, get rp() { return RP.klondike; }, get recOk() { return recOk; }, get draw() { return dr; }, render, tryMove, tap, targets, hint, undo, back, load, cancelDrag: onCancel, get dragging() { return !!dg; }, get sel() { return sel; }, get mv() { return mv; }, get sc() { return sc; }, get auto() { return autoHome(); }, get hintMv() { return hintMv; } };
 })();
 // games/pyramid/engine.js - Pyramid rules / solver / replay verification. Self-contained (one namespace object), loadable by Node tests.
 // Rules: 28 cards in a pyramid of 7 rows (row r has r+1 cards, all face up); a card is free when no card of the next row covers it
@@ -3307,7 +3546,7 @@ const PYPR=[{"sd":56,"d":[28,10,60,33,26,3,58,5,40,13,54,44,36,42,1,12,29,56,19,
 // No automatic moves (see docs: an automatic move from the waste can change which stock cards come up later).
 const PYUI = (() => {
   const P = PYRAMID, L = LS.game('pyramid');
-  let st = null, H = [], mv = 0, pi = 0, pl = 0, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0, G = { sw: 40, ch: 56 };
+  let recOk = 0, st = null, H = [], mv = 0, pi = 0, pl = 0, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0, G = { sw: 40, ch: 56 };
   const board = () => $('py-board');
   const stats = () => Object.assign({ p: 0, w: 0, g: 0, best: 0, tot: 0, ach: 0, hn: 0, un: 0, rs: 0, dl: 0 }, L.get('stats') || {});
   const cleared = () => L.get('cleared') || {};
@@ -3316,14 +3555,27 @@ const PYUI = (() => {
   const W = P.W, cardOf = p => p === W ? st.waste[st.waste.length - 1] : st.pyr[p], isFree = p => p === W ? st.waste.length > 0 : st.free(p);
 
   function fillSelect() { const cl = cleared(); $('py-pi').innerHTML = PYPR.map((p, i) => '<option>問題' + (i + 1) + ' ★' + P.level(p.n) + (cl[p.sd] ? ' ✓' : '') + '</option>').join(''); $('py-pi').selectedIndex = pi; }
-  function save() { if (!st) return; if (st.won()) L.del('save'); else L.set('save', { sd: PYPR[pi].sd, s: st.snapshot(), H, mv, pl, sc }); }
-  function load(i) { pi = i; st = P.fromProblem(PYPR[i]); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; sel = null; hintMv = null; dg = null; fillSelect(); save(); render(); }
+  function save() { if (!st) return; if (st.won()) { if (recOk) L.del('save'); return; } L.set('save', { sd: PYPR[pi].sd, s: st.snapshot(), H, mv, pl, sc, rp: rpSave(RP.pyramid) }); }   // a won game is never saved (Phase 2A)
+  // ---- play records (core/50_record.js) ----
+  function recOf(end, o) {
+    const p = PYPR.find(x => x.sd === o.sd), par = p ? p.m.length : null, std = recStdCard('pyramid', p);
+    return recCard({ g: 'pyramid', pid: recPidCard('pyramid', o.sd), end, par, mv: o.mv, score: end === 'clear' && p ? P.score(par, o.mv, o.sc) : null, aids: o.sc, rp: o.rp, std, shown: std ? std.s : null });
+  }
+  function commit(end, o) {
+    const r = recOf(end, o), e = { id: r.id, g: 'pyramid', r, del: 'pyramid:save' };
+    if (end === 'clear') { e.st = recStClear('pyramid:stats', r); e.cl = { k: 'pyramid:cleared', sd: o.sd }; } else if (end === 'giveup') e.st = recStGive('pyramid:stats');
+    const ok = recCommit(e); if (o.rp) o.rp.done = true; return ok;
+  }
+  function abandonCur() { if (st && pl && !st.won() && RP.pyramid && !RP.pyramid.done) commit('abandon', { sd: PYPR[pi].sd, mv, sc, rp: RP.pyramid }); }
+  function abandonSaved() { const v = L.get('save'); if (v && v.mv > 0 && !(v.rp && RP.pyramid && v.rp.id === RP.pyramid.id)) commit('abandon', { sd: v.sd, mv: v.mv, sc: v.sc || {}, rp: v.rp || recLatePlay('pyramid', v.mv, true) }); }
+  function winRecord() { if (recOk || !RP.pyramid || RP.pyramid.done) return; recOk = commit('clear', { sd: PYPR[pi].sd, mv, sc, rp: RP.pyramid }) ? 1 : 0; fillSelect(); }
+  function load(i) { abandonCur(); pi = i; st = P.fromProblem(PYPR[i]); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; recOk = 0; rpSet('pyramid', recNewPlay('pyramid', null)); sel = null; hintMv = null; dg = null; fillSelect(); save(); render(); }
   function restore() {
     const sv = L.get('save');
     try {
       const idx = sv ? PYPR.findIndex(p => p.sd === sv.sd) : -1;
       if (idx >= 0 && typeof sv.s === 'string') { const s = P.State.fromSnapshot(sv.s);
-        if (s.pyr.length === P.N && !P.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) { pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; fillSelect(); return; } }
+        if (s.pyr.length === P.N && !P.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) { pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; recOk = 0; rpSet('pyramid', sv.rp || recLatePlay('pyramid', mv, true)); fillSelect(); return; } }
     } catch (e) { }
     L.del('save'); const cl = cleared(), f = PYPR.findIndex(p => !cl[p.sd]); load(f >= 0 ? f : 0);
   }
@@ -3371,8 +3623,10 @@ const PYUI = (() => {
   function tryMove(m) {
     if (!st || st.won() || !P.legal(st, m)) return false;
     const gone = m[0] === 'R' ? [cardOf(m[1]), m[2] >= 0 ? cardOf(m[2]) : 0] : null, wn = st.waste.length;
-    H.push({ s: st.snapshot(), mv }); sel = null; hintMv = null;
-    P.apply(st, m); mv++; if (!pl) { pl = 1; const s = stats(); s.p++; L.set('stats', s); }
+    H.push({ s: st.snapshot(), mv, am: RP.pyramid ? RP.pyramid.am : null }); sel = null; hintMv = null;
+    P.apply(st, m); mv++; if (!pl) { pl = 1; recCountPlay('pyramid:stats', RP.pyramid && RP.pyramid.id); }
+    { const rp = RP.pyramid; if (rp) { if (rp.ops != null) rp.ops++; if (rp.am != null) rp.am++; rpTouch('pyramid'); } }
+    if (st.won()) winRecord();                                     // recorded before any animation (Phase 2A)
     save(); buzz(8); render(gone, m[0] === 'D' && st.waste.length > wn);
     if (st.won()) win();
     else if (!P.canDraw(st) && !P.moves(st).length) modal('手詰まりです<br><small>山札は3周を使い切り、取れる組み合わせもありません</small>', [['アンドゥする', undo], ['閉じる']],'warn');
@@ -3380,9 +3634,7 @@ const PYUI = (() => {
   }
   function win() {
     if (fin) return; fin = 1;
-    const par = PYPR[pi].m.length, score = P.score(par, mv, sc), mx = P.scoreMax(par);
-    const s = stats(); s.w++; s.best = Math.max(s.best, score); s.tot += score; s.ach += score / mx; s.hn += sc.hn; s.un += sc.un; s.rs += sc.rs; s.dl += mv - par; L.set('stats', s);
-    const cl = cleared(); cl[PYPR[pi].sd] = 1; L.set('cleared', cl); fillSelect();
+    const par = PYPR[pi].m.length, score = P.score(par, mv, sc);   // stats, cleared mark and play record were stored by winRecord() when the win happened
     const stay = pi;
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;
@@ -3458,7 +3710,7 @@ const PYUI = (() => {
     const snap = st.snapshot(); let r;
     try { r = await P.solveAsync(st.copy(), { nodeLimit: 60000, ms: 3000 }); } finally { busy = 0; }
     if (!st || st.snapshot() !== snap) return;
-    if (r.status === 1 && r.path.length && P.verify(st, r.path)) { hintMv = r.path[0]; sel = null; render(); toast(hintMv[0] === 'D' ? '山札をめくるのが次の一手です（勝ち筋確認済み）' : '青く光る' + (hintMv[2] < 0 ? 'K' : '2枚') + 'を取るのが次の一手です（勝ち筋確認済み）'); }
+    if (r.status === 1 && r.path.length && P.verify(st, r.path)) { hintMv = r.path[0]; if (RP.pyramid && RP.pyramid.hs != null) RP.pyramid.hs++; save(); sel = null; render(); toast(hintMv[0] === 'D' ? '山札をめくるのが次の一手です（勝ち筋確認済み）' : '青く光る' + (hintMv[2] < 0 ? 'K' : '2枚') + 'を取るのが次の一手です（勝ち筋確認済み）'); }
     else if (r.status === 0) modal('手詰まりです<br><small>すべての局面を調べて、勝てないと証明されました</small>', [['アンドゥする', undo], ['閉じる']],'warn');
     else toast('時間内に見つかりませんでした（未判定）');
   }
@@ -3473,10 +3725,10 @@ const PYUI = (() => {
     const head = r.cur === 0 ? '手詰まりです（すべての局面を調べて、勝てないと証明されました）。' : '現在の局面は未判定です（時間内に勝てるかどうか証明できませんでした）。';
     if (r.idx < 0) { toast(head); return; }
     modal(head + '<br>' + (Hs.length - r.idx) + '手前の局面（勝ちを確認済み）まで戻します。',
-      [['戻す', () => { const h = Hs[r.idx]; st = P.State.fromSnapshot(h.s); mv = h.mv; H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
+      [['戻す', () => { const h = Hs[r.idx], rp = RP.pyramid; st = P.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.rud != null) rp.rud += Hs.length - r.idx; } H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
   }
-  function undo() { if (busy || !H.length) return; const h = H.pop(); st = P.State.fromSnapshot(h.s); mv = h.mv; sc.un++; sel = null; hintMv = null; render(); save(); }
-  function giveUp() { if (!st || busy) return; modal('あきらめて次の問題へ進みますか？', [['進む', () => { const s = stats(); if (pl && !st.won()) s.g++; L.set('stats', s); load((pi + 1) % PYPR.length); }], ['やめる']],'warn'); }
+  function undo() { if (busy || !H.length) return; const h = H.pop(), rp = RP.pyramid; st = P.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.ud != null) rp.ud++; } sc.un++; sel = null; hintMv = null; render(); save(); }
+  function giveUp() { if (!st || busy) return; modal('あきらめて次の問題へ進みますか？', [['進む', () => { if (pl && !st.won() && RP.pyramid && !RP.pyramid.done) commit('giveup', { sd: PYPR[pi].sd, mv, sc, rp: RP.pyramid }); load((pi + 1) % PYPR.length); }], ['やめる']],'warn'); }
   function showStats() {
     const s = stats(), n = Object.keys(cleared()).length, w = s.w;
     modal('<b>成績（ピラミッド）</b><br>プレイ ' + s.p + '／クリア ' + w + '／ギブアップ ' + s.g + '<br>クリア率 ' + (s.p ? Math.round(100 * w / s.p) + '%' : '-') + '　クリア済みの問題 ' + n + '/' + PYPR.length +
@@ -3499,9 +3751,9 @@ const PYUI = (() => {
     summary: () => 'クリア ' + Object.keys(cleared()).length + '/' + PYPR.length,
     stats: showStats,
     levels: () => levelsOf(PYPR.map(p => P.level(p.n)), PYPR.map(p => !!cleared()[p.sd])),
-    enterLevel(lv) { showView('pyramid'); booted = 1; load(pickLevel(PYPR.map(p => P.level(p.n)), PYPR.map(p => !!cleared()[p.sd]), lv)); render(); }
+    enterLevel(lv) { showView('pyramid'); if (!booted) abandonSaved(); booted = 1; load(pickLevel(PYPR.map(p => P.level(p.n)), PYPR.map(p => !!cleared()[p.sd]), lv)); render(); }
   };
-  return { get state() { return st; }, render, tryMove, tap, hint, undo, back, load, cancelDrag: onCancel, get dragging() { return !!dg; }, get sel() { return sel; }, get mv() { return mv; }, get sc() { return sc; }, get hintMv() { return hintMv; } };
+  return { get state() { return st; }, get rp() { return RP.pyramid; }, get recOk() { return recOk; }, render, tryMove, tap, hint, undo, back, load, cancelDrag: onCancel, get dragging() { return !!dg; }, get sel() { return sel; }, get mv() { return mv; }, get sc() { return sc; }, get hintMv() { return hintMv; } };
 })();
 // games/tripeaks/engine.js - TriPeaks rules / solver / replay verification. Self-contained (one namespace object), loadable by Node tests.
 // Rules: 28 cards in three peaks (rows of 3, 6, 9, 10 cards). The bottom row is face up; a card turns face up when both cards covering it are gone.
@@ -3632,7 +3884,7 @@ const TPPR=[{"sd":68,"d":[4,8,12,5,60,19,49,21,43,6,3,11,61,45,2,10,35,52,36,53,
 // Tap a face-up card one rank above or below the waste top (K and A connect) to play it; tap the stock to draw. No automatic moves.
 const TPUI = (() => {
   const T = TRIPEAKS, L = LS.game('tripeaks');
-  let st = null, H = [], mv = 0, pi = 0, pl = 0, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, hintMv = null, busy = 0, booted = 0, G = { sw: 30, ch: 42 };
+  let recOk = 0, st = null, H = [], mv = 0, pi = 0, pl = 0, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, hintMv = null, busy = 0, booted = 0, G = { sw: 30, ch: 42 };
   const board = () => $('tp-board');
   const stats = () => Object.assign({ p: 0, w: 0, g: 0, best: 0, tot: 0, ach: 0, hn: 0, un: 0, rs: 0, dl: 0 }, L.get('stats') || {});
   const cleared = () => L.get('cleared') || {};
@@ -3640,14 +3892,27 @@ const TPUI = (() => {
   const fxOn = () => !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function fillSelect() { const cl = cleared(); $('tp-pi').innerHTML = TPPR.map((p, i) => '<option>問題' + (i + 1) + ' ★' + T.level(p.n) + (cl[p.sd] ? ' ✓' : '') + '</option>').join(''); $('tp-pi').selectedIndex = pi; }
-  function save() { if (!st) return; if (st.won()) L.del('save'); else L.set('save', { sd: TPPR[pi].sd, s: st.snapshot(), H, mv, pl, sc }); }
-  function load(i) { pi = i; st = T.fromProblem(TPPR[i]); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; hintMv = null; fillSelect(); save(); render(); }
+  function save() { if (!st) return; if (st.won()) { if (recOk) L.del('save'); return; } L.set('save', { sd: TPPR[pi].sd, s: st.snapshot(), H, mv, pl, sc, rp: rpSave(RP.tripeaks) }); }   // a won game is never saved (Phase 2A)
+  // ---- play records (core/50_record.js) ----
+  function recOf(end, o) {
+    const p = TPPR.find(x => x.sd === o.sd), par = p ? p.m.length : null, std = recStdCard('tripeaks', p);
+    return recCard({ g: 'tripeaks', pid: recPidCard('tripeaks', o.sd), end, par, mv: o.mv, score: end === 'clear' && p ? T.score(par, o.mv, o.sc) : null, aids: o.sc, rp: o.rp, std, shown: std ? std.s : null });
+  }
+  function commit(end, o) {
+    const r = recOf(end, o), e = { id: r.id, g: 'tripeaks', r, del: 'tripeaks:save' };
+    if (end === 'clear') { e.st = recStClear('tripeaks:stats', r); e.cl = { k: 'tripeaks:cleared', sd: o.sd }; } else if (end === 'giveup') e.st = recStGive('tripeaks:stats');
+    const ok = recCommit(e); if (o.rp) o.rp.done = true; return ok;
+  }
+  function abandonCur() { if (st && pl && !st.won() && RP.tripeaks && !RP.tripeaks.done) commit('abandon', { sd: TPPR[pi].sd, mv, sc, rp: RP.tripeaks }); }
+  function abandonSaved() { const v = L.get('save'); if (v && v.mv > 0 && !(v.rp && RP.tripeaks && v.rp.id === RP.tripeaks.id)) commit('abandon', { sd: v.sd, mv: v.mv, sc: v.sc || {}, rp: v.rp || recLatePlay('tripeaks', v.mv, true) }); }
+  function winRecord() { if (recOk || !RP.tripeaks || RP.tripeaks.done) return; recOk = commit('clear', { sd: TPPR[pi].sd, mv, sc, rp: RP.tripeaks }) ? 1 : 0; fillSelect(); }
+  function load(i) { abandonCur(); pi = i; st = T.fromProblem(TPPR[i]); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; recOk = 0; rpSet('tripeaks', recNewPlay('tripeaks', null)); hintMv = null; fillSelect(); save(); render(); }
   function restore() {
     const sv = L.get('save');
     try {
       const idx = sv ? TPPR.findIndex(p => p.sd === sv.sd) : -1;
       if (idx >= 0 && typeof sv.s === 'string') { const s = T.State.fromSnapshot(sv.s);
-        if (s.tab.length === T.N && !T.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) { pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; fillSelect(); return; } }
+        if (s.tab.length === T.N && !T.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) { pi = idx; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; recOk = 0; rpSet('tripeaks', sv.rp || recLatePlay('tripeaks', mv, true)); fillSelect(); return; } }
     } catch (e) { }
     L.del('save'); const cl = cleared(), f = TPPR.findIndex(p => !cl[p.sd]); load(f >= 0 ? f : 0);
   }
@@ -3710,8 +3975,10 @@ const TPUI = (() => {
   // ---- moves ----
   function tryMove(m) {
     if (!st || st.won() || !T.legal(st, m)) return false;
-    H.push({ s: st.snapshot(), mv }); hintMv = null;
-    T.apply(st, m); mv++; if (!pl) { pl = 1; const s = stats(); s.p++; L.set('stats', s); }
+    H.push({ s: st.snapshot(), mv, am: RP.tripeaks ? RP.tripeaks.am : null }); hintMv = null;
+    T.apply(st, m); mv++; if (!pl) { pl = 1; recCountPlay('tripeaks:stats', RP.tripeaks && RP.tripeaks.id); }
+    { const rp = RP.tripeaks; if (rp) { if (rp.ops != null) rp.ops++; if (rp.am != null) rp.am++; rpTouch('tripeaks'); } }
+    if (st.won()) winRecord();                                     // recorded before any animation (Phase 2A)
     save(); buzz(8); render(true);
     if (st.won()) win();
     else if (!T.moves(st).length) modal('手詰まりです<br><small>山札がなくなり、出せるカードもありません</small>', [['アンドゥする', undo], ['閉じる']],'warn');
@@ -3719,9 +3986,7 @@ const TPUI = (() => {
   }
   function win() {
     if (fin) return; fin = 1;
-    const par = TPPR[pi].m.length, score = T.score(par, mv, sc), mx = T.scoreMax(par);
-    const s = stats(); s.w++; s.best = Math.max(s.best, score); s.tot += score; s.ach += score / mx; s.hn += sc.hn; s.un += sc.un; s.rs += sc.rs; s.dl += mv - par; L.set('stats', s);
-    const cl = cleared(); cl[TPPR[pi].sd] = 1; L.set('cleared', cl); fillSelect();
+    const par = TPPR[pi].m.length, score = T.score(par, mv, sc);   // stats, cleared mark and play record were stored by winRecord() when the win happened
     const stay = pi;
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;
@@ -3747,7 +4012,7 @@ const TPUI = (() => {
     const snap = st.snapshot(); let r;
     try { r = await T.solveAsync(st.copy(), { nodeLimit: 150000, ms: 3000 }); } finally { busy = 0; }
     if (!st || st.snapshot() !== snap) return;
-    if (r.status === 1 && r.path.length && T.verify(st, r.path)) { hintMv = r.path[0]; render(); toast(hintMv[0] === 'D' ? '山札をめくるのが次の一手です（勝ち筋確認済み）' : '青く光るカードを出すのが次の一手です（勝ち筋確認済み）'); }
+    if (r.status === 1 && r.path.length && T.verify(st, r.path)) { hintMv = r.path[0]; if (RP.tripeaks && RP.tripeaks.hs != null) RP.tripeaks.hs++; save(); render(); toast(hintMv[0] === 'D' ? '山札をめくるのが次の一手です（勝ち筋確認済み）' : '青く光るカードを出すのが次の一手です（勝ち筋確認済み）'); }
     else if (r.status === 0) modal('手詰まりです<br><small>すべての局面を調べて、勝てないと証明されました</small>', [['アンドゥする', undo], ['閉じる']],'warn');
     else toast('時間内に見つかりませんでした（未判定）');
   }
@@ -3762,10 +4027,10 @@ const TPUI = (() => {
     const head = r.cur === 0 ? '手詰まりです（すべての局面を調べて、勝てないと証明されました）。' : '現在の局面は未判定です（時間内に勝てるかどうか証明できませんでした）。';
     if (r.idx < 0) { toast(head); return; }
     modal(head + '<br>' + (Hs.length - r.idx) + '手前の局面（勝ちを確認済み）まで戻します。',
-      [['戻す', () => { const h = Hs[r.idx]; st = T.State.fromSnapshot(h.s); mv = h.mv; H.length = r.idx; sc.rs++; hintMv = null; render(); save(); }], ['やめる']]);
+      [['戻す', () => { const h = Hs[r.idx], rp = RP.tripeaks; st = T.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.rud != null) rp.rud += Hs.length - r.idx; } H.length = r.idx; sc.rs++; hintMv = null; render(); save(); }], ['やめる']]);
   }
-  function undo() { if (busy || !H.length) return; const h = H.pop(); st = T.State.fromSnapshot(h.s); mv = h.mv; sc.un++; hintMv = null; render(true); save(); }
-  function giveUp() { if (!st || busy) return; modal('あきらめて次の問題へ進みますか？', [['進む', () => { const s = stats(); if (pl && !st.won()) s.g++; L.set('stats', s); load((pi + 1) % TPPR.length); }], ['やめる']],'warn'); }
+  function undo() { if (busy || !H.length) return; const h = H.pop(), rp = RP.tripeaks; st = T.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.ud != null) rp.ud++; } sc.un++; hintMv = null; render(true); save(); }
+  function giveUp() { if (!st || busy) return; modal('あきらめて次の問題へ進みますか？', [['進む', () => { if (pl && !st.won() && RP.tripeaks && !RP.tripeaks.done) commit('giveup', { sd: TPPR[pi].sd, mv, sc, rp: RP.tripeaks }); load((pi + 1) % TPPR.length); }], ['やめる']],'warn'); }
   function showStats() {
     const s = stats(), n = Object.keys(cleared()).length, w = s.w;
     modal('<b>成績（トライピークス）</b><br>プレイ ' + s.p + '／クリア ' + w + '／ギブアップ ' + s.g + '<br>クリア率 ' + (s.p ? Math.round(100 * w / s.p) + '%' : '-') + '　クリア済みの問題 ' + n + '/' + TPPR.length +
@@ -3788,12 +4053,13 @@ const TPUI = (() => {
     summary: () => 'クリア ' + Object.keys(cleared()).length + '/' + TPPR.length,
     stats: showStats,
     levels: () => levelsOf(TPPR.map(p => T.level(p.n)), TPPR.map(p => !!cleared()[p.sd])),
-    enterLevel(lv) { showView('tripeaks'); booted = 1; load(pickLevel(TPPR.map(p => T.level(p.n)), TPPR.map(p => !!cleared()[p.sd]), lv)); render(); }
+    enterLevel(lv) { showView('tripeaks'); if (!booted) abandonSaved(); booted = 1; load(pickLevel(TPPR.map(p => T.level(p.n)), TPPR.map(p => !!cleared()[p.sd]), lv)); render(); }
   };
-  return { get state() { return st; }, render, tryMove, tap, hint, undo, back, load, cancelDrag: () => { }, get mv() { return mv; }, get sc() { return sc; }, get hintMv() { return hintMv; } };
+  return { get state() { return st; }, get rp() { return RP.tripeaks; }, get recOk() { return recOk; }, render, tryMove, tap, hint, undo, back, load, cancelDrag: () => { }, get mv() { return mv; }, get sc() { return sc; }, get hintMv() { return hintMv; } };
 })();
 // core/99_boot.js - startup, restore, exit handling (lines moved verbatim from the former app.js)
-purgeLegacy();pool=LS.get('pool')||{};for(const k in pool)if(PR[k])PR[k].push(...pool[k]);
+purgeLegacy();recBoot();   /* Phase 2A: finish an interrupted record, take over the old data once (core/50_record.js) */
+pool=LS.get('pool')||{};for(const k in pool)if(PR[k])PR[k].push(...pool[k]);
 let sv=LS.get('save');
 let phv=null;if(sv&&sv.S&&PR[GAME.vkey(sv.cfg)]){const L0=PR[GAME.vkey(sv.cfg)];phv=sv.ph||(L0[sv.cfg.i]&&hOf(L0[sv.cfg.i]))}
 for(const[h,a]of ARC)if(Date.now()-a.t>180*864e5)ARC.delete(h);for(const k in PR)PR[k]=PR[k].filter(p=>!recent(p));
@@ -3816,7 +4082,7 @@ const savedSpider=()=>{const v=LS.get('save');return v&&v.S&&v.S.m>0&&v.S.d<8?v:
 function setSuits(s){rootSu=s;document.querySelectorAll('#r-su button').forEach(b=>b.classList.toggle('on',+b.dataset.s===s))}
 let rootSu=1;
 function spiderGo(s){
- const go=async nw=>{showView('spider');if(nw){cfg.s=s;cfg.i=0;await ensure();cfg.i=cfg.i%PR[GAME.vkey(cfg)].length;start();spiderBooted=1}
+ const go=async nw=>{showView('spider');if(nw){if(!spiderBooted)spAbandonSaved(savedSpider());cfg.s=s;cfg.i=0;await ensure();cfg.i=cfg.i%PR[GAME.vkey(cfg)].length;start();spiderBooted=1}
   else if(!spiderBooted){spiderBooted=1;await ensure();start(sv)}else render();setTimeout(fill,3000)};
  const p=savedSpider();
  if(p&&p.cfg.s===s){go(0);return}
@@ -3827,8 +4093,9 @@ function spiderGo(s){
 const spKey=()=>GAME.vkey(Object.assign({},cfg,{s:rootSu}));
 async function spiderLevel(lv){cfg.s=rootSu;{const k=GAME.vkey(cfg);spPick={lv,m:useNew(k)?'new':'old'};if(useNew(k)){const i=await stkPick(k,lv);
   if(i<0){try{if(history.state&&history.state.sp===2){popIgnore=1;setTimeout(()=>{popIgnore=0},800);history.back()}}catch(e){}return}
+  if(!spiderBooted)spAbandonSaved(savedSpider());   /* only once the new game really starts (a cancelled wait keeps the saved game) */
   showView('spider');cfg.i=i;start();spiderBooted=1;return}}
- showView('spider');await ensure();const L=PR[GAME.vkey(cfg)];cfg.i=pickLevel(L.map(p=>p.lv||0),L.map(()=>false),lv);start();spiderBooted=1;setTimeout(fill,3000)}
+ if(!spiderBooted)spAbandonSaved(savedSpider());showView('spider');await ensure();const L=PR[GAME.vkey(cfg)];cfg.i=pickLevel(L.map(p=>p.lv||0),L.map(()=>false),lv);start();spiderBooted=1;setTimeout(fill,3000)}
 GAMES.spider={name:'スパイダー',enter(){spiderGo(rootSu)},
  inProgress:()=>!!(S&&S.m>0&&S.d<8),pending:()=>!!savedSpider(),summary:()=>'',
  stats:()=>spiderStats(),levels:()=>{const k=spKey(),L=PR[k]||[];return levelsOf(L.map(p=>spStar(p,k)),L.map(()=>false))},canMake:()=>useNew(spKey()),enterLevel:lv=>spiderLevel(lv),
