@@ -2830,7 +2830,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-12-08 #b079d1';
+const APP_VER='2026-12-10 #c27714';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
@@ -3424,9 +3424,9 @@ const dxMed=xs=>{if(!xs.length)return null;const a=[...xs].sort((x,y)=>x-y),m=a.
 const dxAvg=xs=>xs.length?xs.reduce((s,x)=>s+x,0)/xs.length:null;
 const dxR=(x,d=2)=>x==null||!isFinite(x)?null:Math.round(x*10**d)/10**d;
 /* rule and star of a play-log record (Phase 5 records carry nd; older Spider records: their stored new star, if any) */
-function dxKey(g,r){const rule=g==='spider'?String(r.s):String(r.dr);const s=r.nd&&r.nd.star?r.nd.star:null;return{rule,s}}
+function dxKey(g,r){if(g==='freecell')return{rule:'-',s:r.star||null};const rule=g==='spider'?String(r.s):String(r.dr);const s=r.nd&&r.nd.star?r.nd.star:null;return{rule,s}}
 function dxSummary(){const out={};
- for(const g of['spider','klondike']){const rows={};
+ for(const g of['spider','klondike','freecell']){const rows={};
   for(const r of dxAll(g)){if(r.end!=='clear'&&r.end!=='giveup')continue;const k=dxKey(g,r),id=k.rule+':'+(k.s||'-');const x=rows[id]||(rows[id]={rule:k.rule,star:k.s,L:[]});x.L.push(r)}
   out[g]=Object.values(rows).sort((a,b)=>a.rule.localeCompare(b.rule)||(a.star||9)-(b.star||9)).map(x=>{const L=x.L,cl=L.filter(r=>r.clear),gu=L.filter(r=>!r.clear),rt=L.filter(r=>r.rating),fs=L.filter(r=>r.first===true),rp=L.filter(r=>r.first===false);
    const self=cl.filter(r=>!r.hint&&!r.un&&!r.undo&&!r.rescue),dist=[0,0,0,0,0];rt.forEach(r=>dist[r.rating-1]++);
@@ -3439,12 +3439,12 @@ function dxSummary(){const out={};
  return out}
 function dxShow(){const S=dxSummary(),pc=x=>x==null?'-':Math.round(x*100)+'%',v=x=>x==null?'-':x;
  const tb=g=>{const L=S[g];if(!L.length)return'<p class="lvh">まだ記録がありません</p>';
-  return'<table class="vft"><tr><th>ルール</th><th>★</th><th>回数</th><th>クリア</th><th>自力</th><th>体感</th><th>中央値(分)</th><th>アンドゥ</th></tr>'+L.map(x=>'<tr><td>'+MIXA[g].name(x.rule)+'</td><td>'+(x.star||'-')+'</td><td>'+x.plays+'</td><td>'+pc(x.clear)+'</td><td>'+pc(x.selfClear)+'</td><td>'+v(x.felt)+(x.feltN?'<small>('+x.feltN+')</small>':'')+'</td><td>'+v(x.minMed)+'</td><td>'+v(x.undo)+'</td></tr>').join('')+'</table>'};
+  return'<table class="vft"><tr><th>ルール</th><th>★</th><th>回数</th><th>クリア</th><th>自力</th><th>体感</th><th>中央値(分)</th><th>アンドゥ</th></tr>'+L.map(x=>'<tr><td>'+(MIXA[g]?MIXA[g].name(x.rule):'-')+'</td><td>'+(x.star||'-')+'</td><td>'+x.plays+'</td><td>'+pc(x.clear)+'</td><td>'+pc(x.selfClear)+'</td><td>'+v(x.felt)+(x.feltN?'<small>('+x.feltN+')</small>':'')+'</td><td>'+v(x.minMed)+'</td><td>'+v(x.undo)+'</td></tr>').join('')+'</table>'};
  const ml=g=>{const o=LS.game(g).get('mixlog')||{},n=m=>Object.values(m||{}).reduce((a,x)=>a+x,0);return'出題 '+n(o.act)+' 回・代替 '+n(o.alt)+'・再出題 '+n(o.re)+'・問題なし '+n(o.none)+'・作成待ち '+n(o.wait)};
- modal('<b>難易度データ</b><p class="lvh">ふだんのプレイの集計です（クリア・ギブアップした回）。★は出題した時の評価、自力はヒント・アンドゥ・正着に戻すを使わないクリア、体感は任意の評価の平均です。</p><b>スパイダー</b>'+tb('spider')+'<p class="lvh">'+ml('spider')+'</p><b>クロンダイク</b>'+tb('klondike')+'<p class="lvh">'+ml('klondike')+'</p>',[['JSONで書き出す',dxExport],['閉じる']],'parch')}
+ modal('<b>難易度データ</b><p class="lvh">ふだんのプレイの集計です（クリア・ギブアップした回）。★は出題した時の評価、自力はヒント・アンドゥ・正着に戻すを使わないクリア、体感は任意の評価の平均です。</p><b>スパイダー</b>'+tb('spider')+'<p class="lvh">'+ml('spider')+'</p><b>クロンダイク</b>'+tb('klondike')+'<p class="lvh">'+ml('klondike')+'</p><b>フリーセル</b>'+tb('freecell'),[['JSONで書き出す',dxExport],['閉じる']],'parch')}
 function dxExportData(){return{format:'solitaire-difficulty-data-v1',exported:new Date().toISOString(),app:APP_VER,cfg:DIFFCFG,summary:dxSummary(),
  mix:{spider:LS.game('spider').get('mixlog'),klondike:LS.game('klondike').get('mixlog'),settings:LSraw.get('app:mix')},stock:stkSnapshot(),
- plays:{spider:dxAll('spider'),klondike:dxAll('klondike')}}}
+ plays:{spider:dxAll('spider'),klondike:dxAll('klondike'),freecell:dxAll('freecell')}}}
 function dxExport(){const d=dxExportData();vfShowJson('難易度データの書き出し','difficulty_'+d.exported.slice(0,16).replace(/[:T]/g,'-')+'.json',JSON.stringify(d,null,1))}
 // games/spider/verify.js - difficulty check mode (human comparison of two problems of the same game). Separate from the normal game:
 // own storage (spider:verify2 = answers, spider:vsave2 = the problem being played), no stats, no archive, no star / par shown while comparing.
@@ -3980,7 +3980,7 @@ const FCPR=[{"sd":42,"d":[10,27,29,4,25,45,20,49,23,12,56,28,40,36,38,53,5,35,11
 const FCUI = (() => {
   const F = FREECELL, SYM = ['♠', '♥', '♦', '♣'], RKL = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
   const L = LS.game('freecell');
-  let recOk = 0, lastF = null, autoTimers = [], pendingWin = false, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, lastTap = null, st = null, H = [], mv = 0, pi = 0, pl = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0, G = { sw: 40, ch: 56, step: 22, top: 70 };
+  let lastId = null, recOk = 0, lastF = null, autoTimers = [], pendingWin = false, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, lastTap = null, st = null, H = [], mv = 0, pi = 0, pl = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0, G = { sw: 40, ch: 56, step: 22, top: 70 };
   const board = () => $('fc-board');
   const stats = () => Object.assign({ p: 0, w: 0, g: 0, best: 0, tot: 0, ach: 0, hn: 0, un: 0, rs: 0, dl: 0 }, L.get('stats') || {});
   const cleared = () => L.get('cleared') || {};
@@ -4002,8 +4002,18 @@ const FCUI = (() => {
     const p = FCPR.find(x => x.sd === o.sd), par = p ? p.m.length : null, std = recStdCard('freecell', p);
     return recCard({ g: 'freecell', pid: recPidCard('freecell', o.sd), end, par, mv: o.mv, score: end === 'clear' && p ? F.score(par, o.mv, o.sc) : null, aids: o.sc, rp: o.rp, std, shown: std ? std.s : null });
   }
+  // difficulty data (freecell:plays, same store as Spider / Klondike): one line per cleared or given-up play; the optional felt rating is added later (dxRate)
+  //   star = the star shown (search-node rating fc-nodes-v0: F.level(nodes)), par = the stored solver line, reach = foundation cards / 52 when the play ended
+  function fcPlay(end, o, r) {
+    const p = FCPR.find(x => x.sd === o.sd), P0 = recProb('freecell')[r.pid];
+    return { id: r.id, rv: 1, at: new Date().toISOString(), end, sd: o.sd, no: p ? FCPR.indexOf(p) + 1 : null, star: p ? F.level(p.n) : null, by: 'fc-nodes-v0', nodes: p ? p.n : null,
+      par: r.par, first: !P0, clear: end === 'clear', ms: r.ms, tOk: r.tOk, mv: o.mv, un: o.sc.un | 0, hint: o.sc.hn | 0, rescue: o.sc.rs | 0,
+      reach: o.live && st ? Math.round(st.found.reduce((a, b) => a + b, 0) / 52 * 1000) / 1000 : null, score: r.score, rating: null, app: APP_VER };
+  }
   function commit(end, o) {
     const r = recOf(end, o), e = { id: r.id, g: 'freecell', r, del: 'freecell:save' };
+    if (end === 'clear' || end === 'giveup') { try { dxAdd('freecell', fcPlay(end, o, r)); } catch (x) { } }
+    lastId = r.id;
     if (end === 'clear') { e.st = recStClear('freecell:stats', r); e.cl = { k: 'freecell:cleared', sd: o.sd }; } else if (end === 'giveup') e.st = recStGive('freecell:stats');
     const ok = recCommit(e); if (o.rp) o.rp.done = true; return ok;
   }
@@ -4163,17 +4173,17 @@ const FCUI = (() => {
   // the win is stored at the moment it happens (stats, cleared mark and play record through one journal); the animation only shows it
   function winRecord() {
     if (recOk || !RP.freecell || RP.freecell.done) return;
-    recOk = commit('clear', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell }) ? 1 : 0;
+    recOk = commit('clear', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell, live: 1 }) ? 1 : 0;
     fillSelect();
   }
   function win() {
     if (fin) return; fin = 1; pendingWin = false;
     const par = FCPR[pi].m.length, score = F.score(par, mv, sc);
-    const stay = pi, ms = fxOn() ? WIN_MS : 0;
+    const stay = pi, ms = fxOn() ? WIN_MS : 0, id = lastId;
     if (ms) { board().classList.add('fc-win'); setTimeout(() => { const b = board(); if (b) b.classList.remove('fc-win'); }, ms + 300); }
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;                  // the player already moved on
-      clearSequence({ game: 'フリーセル', sub: '問題' + (pi + 1), lv: F.level(FCPR[pi].n), par, mv, score, aids: sc }, () => pi === stay && st && st.won() && VIEW === 'freecell', () => load((pi + 1) % FCPR.length));
+      clearSequence({ game: 'フリーセル', sub: '問題' + (pi + 1), lv: F.level(FCPR[pi].n), par, mv, score, aids: sc, extra: dxRateHtml('freecell', id) }, () => pi === stay && st && st.won() && VIEW === 'freecell', () => load((pi + 1) % FCPR.length), dxRateBind);
     }, ms);
   }
   function whyNot(s, j) {
@@ -4308,7 +4318,8 @@ const FCUI = (() => {
   function giveUp() {
     cancelAuto();
     if (!st || busy) return;
-    modal('あきらめて次の問題へ進みますか？', [['進む', () => { if (pl && !st.won() && RP.freecell && !RP.freecell.done) commit('giveup', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell }); load((pi + 1) % FCPR.length); }], ['やめる']],'warn');
+    modal('あきらめて次の問題へ進みますか？', [['進む', () => { let id = null; if (pl && !st.won() && RP.freecell && !RP.freecell.done) { commit('giveup', { sd: FCPR[pi].sd, mv, sc, rp: RP.freecell, live: 1 }); id = lastId; }
+      load((pi + 1) % FCPR.length); if (id) setTimeout(() => dxAskRate('freecell', id), 400); }], ['やめる']],'warn');
   }
   function showStats() {
     const s = stats(), n = Object.keys(cleared()).length, w = s.w;
