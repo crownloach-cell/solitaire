@@ -611,6 +611,11 @@ select,button{font:inherit;padding:5px 6px;border-radius:6px;border:0}
 #rs .rs-mt b{font:700 clamp(24px,3.6vh,30px)/1.05 'SL Result',Georgia,serif;color:#8a0c16}
 #rs .rs-mt.p b{color:#6a4a20}
 #rs .rs-mt em{font-style:normal;font-size:13px;font-weight:700;color:#6a4a20}
+#rs .rs-mt small i{display:block;font-style:normal;font-size:10px;color:#8a6a40}
+#rs .rs-mt.g b{justify-self:end}
+#rs .rs-mt.g em{justify-self:start}
+#rs .rs-gn{font-size:11px;color:#8a6a40;text-align:center;opacity:0;transition:opacity .3s}
+#rs .rs-gn.on{opacity:1}
 #rs .rs-cut{display:flex;align-items:center;gap:4px;padding:4px 16px;border-radius:99px;font-weight:700;font-size:14px;color:#8a0c16;opacity:0;transform:scale(.3);
  background:linear-gradient(#fff6c8,#ffd45a 55%,#e8a81c);box-shadow:0 0 0 1.5px #b07a10,0 2px 6px rgba(150,90,0,.35)}
 #rs .rs-cut b{font:700 20px/1 'SL Result',Georgia,serif;margin:0 1px}
@@ -1181,14 +1186,21 @@ const Result = (() => {
     let h = '<div class="rs-w"><div class="rs-hd">' + header() + '</div><div class="rs-cw"><div class="rs-card"><div class="rs-in">';
     h += '<div class="rs-gm">' + I.game + (I.sub ? '<small>' + I.sub + '</small>' : '') + '</div>';
     if (lv > 0) { h += '<div class="rs-st" aria-label="難易度 ★' + lv + '"><span class="rs-stl">難易度</span>'; for (let i = 0; i < 5; i++) h += '<span class="rs-s' + (i < lv ? ' f' : '') + '" data-i="' + i + '">' + star(i < lv) + '</span>'; h += '</div>'; }
-    h += '<div class="rs-mv"><div class="rs-mt"><small>クリア手数</small><b>' + I.mv + '</b><em>手</em></div><div class="rs-mt p"><small>基準手数</small><b>' + I.par + '</b><em>手</em></div></div>';
-    if (short > 0) h += '<div class="rs-cut"><span>✦</span>基準より<b>' + short + '</b>手短縮！<span>✦</span></div>';
-    else if (short === 0) h += '<div class="rs-cut eq"><span>✦</span>基準手数ぴったり！<span>✦</span></div>';
+    // I.guide (FreeCell, 2026-12-15) = {n, auto, chg}: the guide of play counted like the game (fc-par-v2) for the automatic-home setting; it takes
+    // the place of the par box and of the comparison (none when the setting was switched during the play); par stays the score's base (details)
+    const G = I.guide && I.guide.n > 0 ? I.guide : null, pl = G ? 'スコア計算用の基準 ' + I.par + '手' : '基準手数 ' + I.par;
+    h += '<div class="rs-mv"><div class="rs-mt"><small>クリア手数</small><b>' + I.mv + '</b><em>手</em></div>' + (G
+      ? '<div class="rs-mt p g"><small>攻略の目安<i>自動ホーム ' + (G.auto ? 'オン' : 'オフ') + (G.chg ? '・途中で切替' : '') + '</i></small><b>' + G.n + '</b><em>手</em></div>'
+      : '<div class="rs-mt p"><small>基準手数</small><b>' + I.par + '</b><em>手</em></div>') + '</div>';
+    const cut = G ? (G.chg ? null : G.n - I.mv) : short, cw = G ? '目安' : '基準';
+    if (cut > 0) h += '<div class="rs-cut"><span>✦</span>' + cw + 'より<b>' + cut + '</b>手' + (G ? '少なくクリア' : '短縮') + '！<span>✦</span></div>';
+    else if (cut === 0) h += '<div class="rs-cut eq"><span>✦</span>' + (G ? '目安の手数ぴったり！' : '基準手数ぴったり！') + '<span>✦</span></div>';
+    if (G && G.chg) h += '<div class="rs-gn">自動ホームを途中で切り替えたので、目安との比較はしません</div>';
     h += '<div class="rs-sf"><div class="rs-lbw"><div class="rs-lb">獲得スコア</div></div><div class="rs-sfi">' + sprigs + glint('a') + glint('b') + '<div class="rs-num" style="font-size:' + fit(I.score) + 'px" aria-label="スコア ' + rsFmt(I.score) + '"><span class="bk">0</span><span class="fr">0</span></div><div class="rs-add"></div></div></div>';
     if (bn.length) { h += '<div class="rs-bn n' + bn.length + '">'; for (const b of bn) h += '<div class="rs-b" data-k="' + b.k + '">' + medal(b.m) + '<div class="rs-bt"><b>' + b.en + '</b><small>' + b.ja + '</small><em>+' + b.v + '</em></div></div>'; h += '</div>'; }
     if (bn.length === 3) h += '<div class="rs-pf"><span>PERFECT BONUS!</span><small>3つのボーナスをすべて達成</small></div>';
-    h += '<button class="rs-dtb" type="button" aria-expanded="false">スコア詳細 <i>▾</i></button><table class="rs-dt" hidden><tr><td>基本スコア</td><td>' + rsFmt(pr.base) + '</td></tr><tr><td>効率ボーナス<small>（最大500・基準÷手数）</small></td><td>+' + rsFmt(pr.eff) + '</td></tr>' +
-      '<tr><td>難易度ボーナス<small>（10×基準手数 ' + I.par + '）</small></td><td>+' + rsFmt(pr.diff) + '</td></tr>' + bn.map(b => '<tr class="bo"><td>' + b.ja + 'ボーナス</td><td>+' + b.v + '</td></tr>').join('') +
+    h += '<button class="rs-dtb" type="button" aria-expanded="false">スコア詳細 <i>▾</i></button><table class="rs-dt" hidden><tr><td>基本スコア</td><td>' + rsFmt(pr.base) + '</td></tr><tr><td>効率ボーナス<small>（最大500・' + (G ? pl + '÷手数' : '基準÷手数') + '）</small></td><td>+' + rsFmt(pr.eff) + '</td></tr>' +
+      '<tr><td>難易度ボーナス<small>（10×' + pl + '）</small></td><td>+' + rsFmt(pr.diff) + '</td></tr>' + bn.map(b => '<tr class="bo"><td>' + b.ja + 'ボーナス</td><td>+' + b.v + '</td></tr>').join('') +
       '<tr class="sum"><td>合計</td><td>' + rsFmt(I.score) + '</td></tr></table>';
     if (typeof honResultHtml === 'function') h += honResultHtml(I.honor);   // Phase 8: new honours, NEW RECORD, the way into the hall (core/79_honor_fx.js)
     if (I.extra) h += '<div class="rs-ex">' + I.extra + '</div>';
@@ -1204,7 +1216,7 @@ const Result = (() => {
   function on(sel, cls) { const R = $r('rs'); R.querySelectorAll(sel).forEach(e => e.classList.add(cls || 'on')); }
   function finish() {                                               // the final state at once (skip / reduced motion)
     if (!st || st.done) return; st.done = 1; st.t.forEach(clearTimeout); st.t = []; if (st.raf) cancelAnimationFrame(st.raf); st.raf = 0;
-    const R = $r('rs'); R.classList.add('done'); on('.rs-hd,.rs-s,.rs-mv,.rs-cut,.rs-sf,.rs-b,.rs-pf,.rs-ft'); R.querySelector('.rs-add').textContent = ''; setNum(st.info.score); on('.rs-sf', 'fin');
+    const R = $r('rs'); R.classList.add('done'); on('.rs-hd,.rs-s,.rs-mv,.rs-cut,.rs-gn,.rs-sf,.rs-b,.rs-pf,.rs-ft'); R.querySelector('.rs-add').textContent = ''; setNum(st.info.score); on('.rs-sf', 'fin');
   }
   function show(I, onTop, onHall) {
     ensure(); const R = $r('rs'), B = $r('rsb'), { h, pr } = build(I);
@@ -1221,7 +1233,7 @@ const Result = (() => {
     const T = (ms, f) => st.t.push(setTimeout(f, ms)), lv = R.querySelectorAll('.rs-s').length, base = I.score - pr.bonus.reduce((s, b) => s + b.v, 0);
     let t = 60; T(t, () => on('.rs-hd'));
     t = 560; R.querySelectorAll('.rs-s').forEach((e, i) => T(t + i * 120, () => e.classList.add('on'))); t += lv * 120 + (lv ? 120 : 0);
-    T(t, () => on('.rs-mv')); T(t + 220, () => on('.rs-cut')); t += 380;
+    T(t, () => on('.rs-mv')); T(t + 220, () => on('.rs-cut,.rs-gn')); t += 380;
     T(t, () => { on('.rs-sf'); count(0, base, 750); }); t += 850;
     R.querySelectorAll('.rs-b').forEach((e, i) => { const v = pr.bonus[i].v; T(t, () => { e.classList.add('on'); const a = R.querySelector('.rs-add'); a.textContent = '+' + v; a.classList.remove('go'); void a.offsetWidth; a.classList.add('go'); count(st.cur, st.cur + v, 260); }); t += 360; });
     if (pr.bonus.length === 3) { T(t, () => on('.rs-pf')); t += 320; }
@@ -2809,11 +2821,14 @@ function stkNext(){const o={shortenMs:STOCK.shortenMs||5000,games:BEG_N};
 const stkSeed=()=>(Date.now()^(Math.random()*4294967296))>>>0;
 /* stars of a rule that still take a new problem (never played count below the cap; share > 0, or the star a player waits for) */
 function stkNeed(g,rule,want){const c=stkCount(g,rule),out=[];for(let s=1;s<=5;s++)if((mixShare(g,rule,s)>0||s===want)&&c[s]<stkLim(g,rule,s)[2])out.push(s);if(want&&!out.includes(want))out.push(want);return out}
+/* the last 10 problems kept per bucket (2026-12-15, for the check on the phone: how long one problem of a star takes): [time, star, method,
+   candidates and work seconds since the previous problem kept in this bucket] (sj / sms count since then) */
+function stkKeepLog(b,star,gm){const k=b.keep||(b.keep=[]);k.push([Date.now(),star,gm||null,b.sj|0,Math.round((b.sms|0)/1000)]);if(k.length>10)k.shift();b.sj=0;b.sms=0}
 function stkStore(job,r,ms){const lg=stkLog(),bk=job.g+':'+(job.key||job.rule),b=lg.by[bk]||(lg.by[bk]={jobs:0,ok:0,kept:0,ms:0,stars:[0,0,0,0,0,0]});
  if(job.cmd==='sprate'){if(r&&r.dv){job.ref.dv=r.dv;savePool();lg.rates++;lg.rateMs+=r.ms}stkSaveLog();return}
- lg.jobs++;lg.ms+=ms;b.jobs++;b.ms+=ms;if(r&&r.ok){lg.ok++;b.ok++;b.stars[r.star]++}
+ lg.jobs++;lg.ms+=ms;b.jobs++;b.ms+=ms;b.sj=(b.sj|0)+1;b.sms=(b.sms|0)+ms;if(r&&r.ok){lg.ok++;b.ok++;b.stars[r.star]++}
  if(r&&r.p){const p=r.p;
-  if(job.g==='spider'){const k=job.key;if(!PR[k].some(q=>hOf(q)===hOf(p))&&!recent(p)){PR[k].push(p);(pool[k]=pool[k]||[]).push(p);savePool();lg.kept++;b.kept++}}
+  if(job.g==='spider'){const k=job.key;if(!PR[k].some(q=>hOf(q)===hOf(p))&&!recent(p)){PR[k].push(p);(pool[k]=pool[k]||[]).push(p);savePool();lg.kept++;b.kept++;stkKeepLog(b,r.star,p.gm)}}
   else if(KLSTOCK.add(job.draw,p)){lg.kept++;b.kept++}}
  stkSaveLog()}
 /* a game screen touched recently = someone is playing (the background work then rests longer) */
@@ -2844,7 +2859,9 @@ function stkWait(g,rule,s){return new Promise(res=>{const t0=performance.now(),n
 function stkSnapshot(){const o={};for(const g of['spider','klondike']){o[g]={};if(!MIXA[g])continue;for(const r of DIFFCFG[g].rules)o[g][r]=stkCount(g,r)}o.spiderDoe=mixCfg('spider').doe;o.log=stkLog();return o}
 function stkStatus(){const lg=stkLog(),f=x=>Math.round(x/100)/10,S=stkSnapshot();
  const rows=g=>DIFFCFG[g].rules.map(r=>{const c=S[g][r];return'<tr><td>'+MIXA[g].name(r)+'</td>'+[1,2,3,4,5].map(s=>'<td'+(mixShare(g,r,s)>0&&c[s]<stkLim(g,r,s)[1]?' class="lo"':'')+'>'+(mixShare(g,r,s)>0?c[s]:'('+c[s]+')')+'</td>').join('')+'<td>'+c[0]+'</td></tr>'}).join('');
- const by=Object.entries(lg.by).map(([k,b])=>{const[g,r]=k.split(':');return(g==='spider'?'スパイダー '+plKeyName(r):'クロンダイク '+MIXA[g].name(r))+': 候補 '+b.jobs+'・保存 '+b.kept+'・1候補 '+(b.jobs?f(b.ms/b.jobs):'-')+'秒'}).join('<br>')||'まだありません';
+ const by=Object.entries(lg.by).map(([k,b])=>{const[g,r]=k.split(':');const kk=b.keep||[],L=kk.slice(-3).map((x,i,a)=>{const j=kk.length-a.length+i,pv=j>0?kk[j-1][0]:null,t=new Date(x[0]);
+  return'★'+x[1]+' '+(t.getMonth()+1)+'/'+t.getDate()+' '+t.getHours()+':'+String(t.getMinutes()).padStart(2,'0')+(pv?'（前回から'+Math.round((x[0]-pv)/60000)+'分・':'（')+'作業'+x[4]+'秒・候補'+x[3]+'）'}).join('、');
+  return(g==='spider'?'スパイダー '+plKeyName(r):'クロンダイク '+MIXA[g].name(r))+': 候補 '+b.jobs+'・保存 '+b.kept+'・1候補 '+(b.jobs?f(b.ms/b.jobs):'-')+'秒'+(L?'<br><small>最近の保存: '+L+'</small>':'')}).join('<br>')||'まだありません';
  modal('<b>問題ストック</b><p class="lvh">まだ遊んでいない問題の数です（括弧は通常の出題では選ばない★）。スパイダーは今の空列の設定（'+(S.spiderDoe?'配れる':'配れない')+'）の分。</p><table class="vft"><tr><th>スパイダー</th><th>★1</th><th>★2</th><th>★3</th><th>★4</th><th>★5</th><th>未評価</th></tr>'+rows('spider')+'</table>'+
   '<table class="vft"><tr><th>クロンダイク</th><th>★1</th><th>★2</th><th>★3</th><th>★4</th><th>★5</th><th>未評価</th></tr>'+rows('klondike')+'</table>'+
   '<p class="lvh"><b>作った問題の★の割合</b><br>'+plGenShares()+'<br>背景処理: '+(lg.worker===false?'メイン（ワーカー不可）':'ワーカー')+(STK.job?'・作成中':'')+'（稼働の上限 '+Math.round(STOCK.duty*100)+'%、プレイ中 '+Math.round(STOCK.dutyPlay*100)+'%）<br>'+by+'<br>評価だけ '+lg.rates+' 問</p>',[['閉じる']],'parch')}
@@ -2900,7 +2917,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-12-13 #bc9e24';
+const APP_VER='2026-12-15 #2a83a2';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
@@ -4070,6 +4087,9 @@ function fcStar(p){const v=fcDv(p);return v&&FCRATE.v===v.v?1+FCRATE.bounds.filt
 function fcNd(p){const v=fcDv(p);return v?{v:v.v,raw:v.raw,star:fcStar(p),n:v.n,near:v.near,rates:v.rates,cfg:FCRATE.cfg,old:FREECELL.level(p.n)}:{v:'fc-nodes-v0',star:FREECELL.level(p.n),old:FREECELL.level(p.n)}}
 /* fc-par-v2: moves of a verified line counted as the game counts them (A = automatic home on, M = off); null = none stored */
 function fcPar2(p,auto){const v=fcDv(p);return v&&v.par?(auto?v.par.a:v.par.m):null}
+/* the clear screen's guide of play (2026-12-15): fc-par-v2 for the automatic-home setting at the clear; chg = switched during the play (no comparison).
+   Shown as 「攻略の目安」, never as a shortest count; the score keeps the old par. null = no data (the screen then shows the old par box). */
+function fcGuide(p,rp){const auto=autoHome()?1:0,n=fcPar2(p,auto);return n?{n,auto,chg:!!(rp&&rp.ahc)}:null}
 // games/freecell/ui.js - FreeCell screen. Self-contained (FCUI); uses shared helpers $, toast, modal, showView, GAMES, LS.game and the FREECELL engine.
 // Moves are only ever made through FREECELL.apply (validated). Hints come from FREECELL.solveAsync (a found line is replay-verified before it is shown);
 // "no answer within the budget" is reported as unknown, and "unsolvable" only when the whole state space was exhausted.
@@ -4287,7 +4307,7 @@ const FCUI = (() => {
     if (ms) { board().classList.add('fc-win'); setTimeout(() => { const b = board(); if (b) b.classList.remove('fc-win'); }, ms + 300); }
     setTimeout(() => {
       if (pi !== stay || !st || !st.won()) return;                  // the player already moved on
-      clearSequence({ game: 'フリーセル', sub: '問題' + (pi + 1), lv: (RP.freecell && RP.freecell.nd && RP.freecell.nd.star) || fcStar(FCPR[pi]), par, mv, score, aids: sc, extra: dxRateHtml('freecell', id) }, () => pi === stay && st && st.won() && VIEW === 'freecell', () => load((pi + 1) % FCPR.length), dxRateBind);
+      clearSequence({ game: 'フリーセル', sub: '問題' + (pi + 1), lv: (RP.freecell && RP.freecell.nd && RP.freecell.nd.star) || fcStar(FCPR[pi]), par, mv, score, aids: sc, guide: fcGuide(FCPR[pi], RP.freecell), extra: dxRateHtml('freecell', id) }, () => pi === stay && st && st.won() && VIEW === 'freecell', () => load((pi + 1) % FCPR.length), dxRateBind);
     }, ms);
   }
   function whyNot(s, j) {
