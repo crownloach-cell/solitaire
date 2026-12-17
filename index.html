@@ -2917,7 +2917,7 @@ function startLevel(g,lv){try{history.pushState({sp:2},'')}catch(e){}GAMES[g].en
 ['spider','freecell','klondike','pyramid','tripeaks'].forEach(g=>{const b=$('g-'+g);if(b)b.onclick=()=>pickGame(g);const t=$('st-'+g);if(t)t.onclick=()=>{if(GAMES[g]&&GAMES[g].stats)GAMES[g].stats()}});
 ['mn','fc-mn','kl-mn','py-mn','tp-mn'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>goRoot()});
 /* build version (date and a hash of the sources), filled in by build.py; shown at the bottom of the options */
-const APP_VER='2026-12-15 #2a83a2';
+const APP_VER='2026-12-17 #07f9bb';
 /* options (top screen): settings shared by every game. Vibration: a switch; turning it on gives one short buzz as a sample. */
 function showOptions(){
  const sw=(k,label)=>{const on=!!opts()[k];return'<div class="opt"><span>'+label+'</span><button id="o-'+k+'" class="tg'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+label+'"><i></i></button><span id="o-'+k+'-t">'+(on?'入':'切')+'</span></div>'};
@@ -5113,6 +5113,10 @@ const KLSTOCK = (() => {
 // out of budget = unknown, "unsolvable" only when the whole space was exhausted.
 const KLUI = (() => {
   const K = KLONDIKE, L = LS.game('klondike');
+  // wb (2026-12-17, draw 3): the waste size before the latest draw = where the latest batch starts; the fan shows what is left of that batch
+  // (3 -> 2 -> 1 as its top cards are played), then only the waste top. -1 = unknown (new game, turned-over waste, a save or history entry
+  // from before) -> the top card alone until the next draw. Kept with each history entry and in the save; display only (rules unchanged).
+  let wb = -1;
   let dr = 1, st = null, H = [], mv = 0, pi = 0, cp = null, mxp = null, lastId = null, pl = 0, sc = { hn: 0, un: 0, rs: 0 }, fin = 0, sel = null, hintMv = null, busy = 0, dg = null, booted = 0;
   let recOk = 0, lastTap = null, lastF = null, autoTimers = [], pendingWin = false, G = { sw: 40, ch: 56 };
   // difficulty check mode (games/spider/verify.js, 2026-12-06): a check problem is played on this board with VK set. Then nothing goes to the
@@ -5136,7 +5140,7 @@ const KLUI = (() => {
     const k = $('kl'); if (k && k.classList) k.classList.toggle('mx', !!mxp && !VK);
   }
   // a won game is never saved: its record is committed first (winRecord) and the save is dropped only when that succeeded (Phase 2A)
-  function save() { if (VK) { if (st && !fin) VK.save({ s: st.snapshot(), H, mv, pl, sc }); return; } if (!st) return; if (st.won()) { if (recOk) L.del('save'); return; } L.set('save', { dr, sd: cur().sd, src: pi < 0 ? 'stock' : 'set', mx: mxp, s: st.snapshot(), H, mv, pl, sc, rp: rpSave(RP.klondike) }); }
+  function save() { if (VK) { if (st && !fin) VK.save({ s: st.snapshot(), H, mv, pl, sc, wb }); return; } if (!st) return; if (st.won()) { if (recOk) L.del('save'); return; } L.set('save', { dr, sd: cur().sd, src: pi < 0 ? 'stock' : 'set', mx: mxp, s: st.snapshot(), H, mv, pl, sc, wb, rp: rpSave(RP.klondike) }); }
   // ---- play records (core/50_record.js); the draw count is the mode ----
   function recOf(end, o) {
     const p = KLSTOCK.find(o.dr, o.sd), par = p ? p.m.length : null, std = recStdCard('klondike', p);
@@ -5169,7 +5173,7 @@ const KLUI = (() => {
   // lay out problem p of the current draw count (mx = how it was drawn in the unified game, null = chosen by hand)
   function loadP(p, mx) {
     cancelAuto(); abandonCur();
-    pi = KLPR[dr].indexOf(p); cp = p; mxp = mx || null; st = K.fromProblem(p, dr); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; recOk = 0; sel = null; hintMv = null; dg = null;
+    pi = KLPR[dr].indexOf(p); cp = p; mxp = mx || null; st = K.fromProblem(p, dr); wb = -1; H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; fin = 0; recOk = 0; sel = null; hintMv = null; dg = null;
     rpSet('klondike', Object.assign(recNewPlay('klondike', autoHome()), { kdr: dr, ksd: p.sd, nd: klNd(p, dr) }));
     fillSelect(); save(); render();
   }
@@ -5180,7 +5184,7 @@ const KLUI = (() => {
       if (sv && sv.dr === dr && typeof sv.s === 'string') {
         const fp = KLSTOCK.find(dr, sv.sd), idx = fp ? KLPR[dr].indexOf(fp) : -1, s = K.State.fromSnapshot(sv.s);   // found by seed: a changed problem list never mismatches a saved board
         if (fp && s.draw === dr && !K.validate(s) && Array.isArray(sv.H) && sv.H.every(h => h && typeof h.s === 'string')) {
-          pi = idx; cp = fp; mxp = sv.mx || null; st = s; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; recOk = 0; sel = null; hintMv = null; rpSet('klondike', Object.assign(sv.rp || recLatePlay('klondike', mv, false, !!sv.sc), { kdr: dr, ksd: sv.sd })); fillSelect(); return;
+          pi = idx; cp = fp; mxp = sv.mx || null; st = s; wb = Number.isInteger(sv.wb) ? sv.wb : -1; H = sv.H; mv = sv.mv | 0; pl = sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, sv.sc || {}); fin = 0; recOk = 0; sel = null; hintMv = null; rpSet('klondike', Object.assign(sv.rp || recLatePlay('klondike', mv, false, !!sv.sc), { kdr: dr, ksd: sv.sd })); fillSelect(); return;
         }
       }
     } catch (e) { }
@@ -5236,8 +5240,8 @@ const KLUI = (() => {
     // stock: a face-down pile with the number of cards; empty = a "turn over" mark while the waste still has cards
     o += '<div class="fc-slot kl-sk' + (hs && hs[0] === 'D' ? ' hd' : '') + '" data-k="S" data-i="0" style="left:' + X(0) + 'px;top:4px;width:' + sw + 'px;height:' + ch + 'px">' +
       (V.stock.length ? '<div class="fc-cd dn"></div><b class="kl-n">' + V.stock.length + '</b>' : '<span class="fc-ph kl-re">' + (V.waste.length ? '↻' : '') + '</span>') + '</div>';
-    // waste: draw 1 shows the top card, draw 3 fans the last three (only the top one can be played)
-    const wn = V.waste.length, show = Math.min(wn, V.draw === 3 ? 3 : 1), fan = Math.round(sw * .42);
+    // waste: draw 1 shows the top card; draw 3 fans what is left of the latest batch (wb), else the top card alone (only the top one can be played)
+    const wn = V.waste.length, left = V.draw === 3 && wb >= 0 ? wn - wb : 0, show = left > 0 ? Math.min(left, 3) : Math.min(wn, 1), fan = Math.round(sw * .42);
     let w = '';
     for (let q = 0; q < show; q++) {
       const j = wn - show + q, c = V.waste[j], topCard = j === wn - 1;
@@ -5293,7 +5297,8 @@ const KLUI = (() => {
     cancelAuto();
     if (!K.legal(st, m)) return false;
     const rp = rpk();
-    H.push({ s: st.snapshot(), mv, am: rp ? rp.am : null }); sel = null; hintMv = null;
+    H.push({ s: st.snapshot(), mv, am: rp ? rp.am : null, wb }); sel = null; hintMv = null;
+    if (m[0] === 'D') wb = st.stock.length ? st.waste.length : -1;   // a new batch starts on the waste (turning the waste over empties it)
     K.apply(st, m); mv++; if (!pl) { pl = 1; if (!VK) recCountPlay('klondike:stats' + dr, rp && rp.id); }
     const s0 = st.snapshot(), steps = autoHome() ? runAuto() : [];
     if (rp) { if (rp.ops != null) rp.ops++; if (rp.am != null) rp.am += 1 + steps.length; if (rp.aut != null) rp.aut += steps.length; if (rp.ah != null && rp.ah !== (autoHome() ? 1 : 0)) rp.ahc = true; rpTouch('klondike'); }
@@ -5435,12 +5440,12 @@ const KLUI = (() => {
     const head = r.cur === 0 ? '手詰まりです（すべての局面を調べて、勝てないと証明されました）。' : '現在の局面は未判定です（時間内に勝てるかどうか証明できませんでした）。';
     if (r.idx < 0) { toast(head); return; }
     modal(head + '<br>' + (Hs.length - r.idx) + '手前の局面（勝ちを確認済み）まで戻します。',
-      [['戻す', () => { const h = Hs[r.idx], rp = rpk(); st = K.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.rud != null) rp.rud += Hs.length - r.idx; } H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
+      [['戻す', () => { const h = Hs[r.idx], rp = rpk(); st = K.State.fromSnapshot(h.s); wb = Number.isInteger(h.wb) ? h.wb : -1; mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.rud != null) rp.rud += Hs.length - r.idx; } H.length = r.idx; sc.rs++; sel = null; hintMv = null; render(); save(); }], ['やめる']]);
   }
   function undo() {
     cancelAuto();
     if (busy || !H.length) return;
-    const h = H.pop(), rp = rpk(); st = K.State.fromSnapshot(h.s); mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.ud != null) rp.ud++; } sc.un++; sel = null; hintMv = null; render(true); save();
+    const h = H.pop(), rp = rpk(); st = K.State.fromSnapshot(h.s); wb = Number.isInteger(h.wb) ? h.wb : -1; mv = h.mv; if (rp) { rp.am = h.am == null ? null : h.am; if (rp.ud != null) rp.ud++; } sc.un++; sel = null; hintMv = null; render(true); save();
   }
   function giveUp() {
     cancelAuto();
@@ -5481,8 +5486,8 @@ const KLUI = (() => {
   // laid out again (booted = 0) the next time the Klondike screen is entered normally.
   function vfStart(o) {
     cancelAuto(); VK = o; booted = 0; dr = o.draw;
-    if (o.sv && typeof o.sv.s === 'string') { st = K.State.fromSnapshot(o.sv.s); H = Array.isArray(o.sv.H) ? o.sv.H : []; mv = o.sv.mv | 0; pl = o.sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, o.sv.sc || {}); }
-    else { st = K.deal(K.shuffled(o.seed), o.draw); H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; }
+    if (o.sv && typeof o.sv.s === 'string') { st = K.State.fromSnapshot(o.sv.s); wb = Number.isInteger(o.sv.wb) ? o.sv.wb : -1; H = Array.isArray(o.sv.H) ? o.sv.H : []; mv = o.sv.mv | 0; pl = o.sv.pl | 0; sc = Object.assign({ hn: 0, un: 0, rs: 0 }, o.sv.sc || {}); }
+    else { st = K.deal(K.shuffled(o.seed), o.draw); wb = -1; H = []; mv = 0; pl = 0; sc = { hn: 0, un: 0, rs: 0 }; }
     fin = 0; recOk = 0; sel = null; hintMv = null; dg = null; lastF = null;
     showView('klondike'); render(); save();
   }
